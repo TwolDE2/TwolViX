@@ -189,7 +189,7 @@ def hasInitCam():
 SystemInfo["ArchIsARM"] = ARCHITECTURE.startswith(("arm", "cortex"))
 SystemInfo["ArchIsARM64"] = "64" in ARCHITECTURE
 SystemInfo["HasInitCam"] = hasInitCam()
-SystemInfo["HasSoftCSA"] = eDVBCSAEngine.isAvailable()
+SystemInfo["HasSoftCSA"] = eDVBCSAEngine.isAvailable() or eDVBCSAEngine.isDisabled()
 SystemInfo["MachineBrand"] = DISPLAYBRAND
 SystemInfo["MachineName"] = SystemInfo["machinename"]
 SystemInfo["DeveloperImage"] = IMAGETYPE.lower() != "release"
