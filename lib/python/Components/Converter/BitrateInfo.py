@@ -41,6 +41,7 @@ class BitrateEngine:
 		self.running = False
 		self.sref = None
 		self.pollHist = [[], []]
+		self.pollRaw = 0
 		self.vcur = 0
 		self.acur = 0
 		self.pollTimer = eTimer()
@@ -84,6 +85,7 @@ class BitrateEngine:
 		self.stop()
 		self.sref = sref
 		self.running = True
+		self.pollRaw = 0
 		self.pollHist = [[], []]
 		self.pollTimer.start(1000, False)
 
