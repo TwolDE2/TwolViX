@@ -26,6 +26,7 @@ from Components.Sources.Boolean import Boolean
 from Components.Sources.ServiceEvent import ServiceEvent
 from Components.Sources.StaticText import StaticText
 from Components.SystemInfo import SystemInfo
+from Components.Task import job_manager
 from Components.Timeshift import InfoBarTimeshift
 from Components.UsageConfig import preferredInstantRecordPath, defaultMoviePath
 from Components.VolumeControl import VolumeControl
@@ -62,6 +63,7 @@ from ServiceReference import ServiceReference, isPlayableForCur
 from Tools import Notifications
 from Tools.Directories import pathExists, fileExists, fileReadLines, fileWriteLine, isPluginInstalled
 from Tools.KeyBindings import getKeyDescription, getKeyBindingKeys  # Used by Debug
+from Tools.BoundFunction import boundFunction
 
 # hack alert!
 from Screens.Menu import MainMenu, Menu, mdom
@@ -2955,9 +2957,6 @@ class InfoBarExtensions:
 			self.session.open(MessageBox, _("The DreamPlex plugin is not installed!\nPlease install it."), type=MessageBox.TYPE_INFO, timeout=10, simple=True)
 
 
-from Tools.BoundFunction import boundFunction  # noqa: E402
-import inspect  # noqa: E402
-
 # depends on InfoBarExtensions
 
 
@@ -3030,9 +3029,6 @@ class InfoBarPlugins:
 			plugin(session=self.session, servicelist=self.servicelist)
 		else:
 			plugin(session=self.session)
-
-
-from Components.Task import job_manager  # noqa: E402
 
 
 class InfoBarJobman:
