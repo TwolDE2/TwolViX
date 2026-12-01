@@ -437,6 +437,19 @@ class NowNext:  # now/next events of the current service, used by SecondInfoBar 
 			epglist[0], epglist[1] = epglist[1], epglist[0]
 			setEvent(epglist[0])
 
+	def getNowNextOrEPG(self, ref):  # now/next from the service, or from the EPG cache if the service has none
+		self.getNowNext()
+		self.is_now_next = bool(self.epglist)
+		if not self.is_now_next:
+			epg = eEPGCache.getInstance()
+			ptr = ref and ref.valid() and epg.lookupEventTime(ref, -1)
+			if ptr:
+				self.epglist.append(ptr)
+				ptr = epg.lookupEventTime(ref, ptr.getBeginTime(), +1)
+				if ptr:
+					self.epglist.append(ptr)
+		return self.epglist
+
 
 class SecondInfoBar(Screen, HelpableScreen, NowNext):
 	ADD_TIMER = 0
@@ -494,19 +507,7 @@ class SecondInfoBar(Screen, HelpableScreen, NowNext):
 		self["epg_description"].setText("")
 		self["channel"].setText("")
 		ref = self.session.nav.getCurrentlyPlayingServiceOrGroup()
-		self.getNowNext()
-		epglist = self.epglist
-		if not epglist:
-			self.is_now_next = False
-			epg = eEPGCache.getInstance()
-			ptr = ref and ref.valid() and epg.lookupEventTime(ref, -1)
-			if ptr:
-				epglist.append(ptr)
-				ptr = epg.lookupEventTime(ref, ptr.getBeginTime(), +1)
-				if ptr:
-					epglist.append(ptr)
-		else:
-			self.is_now_next = True
+		epglist = self.getNowNextOrEPG(ref)
 		if epglist:
 			Event = self.epglist[0]
 			Ref = ServiceReference(ref)
@@ -1900,19 +1901,7 @@ class InfoBarEPG(NowNext):
 		if self.servicelist is None:
 			return
 		ref = self.session.nav.getCurrentlyPlayingServiceOrGroup()
-		self.getNowNext()
-		epglist = self.epglist
-		if not epglist:
-			self.is_now_next = False
-			epg = eEPGCache.getInstance()
-			ptr = ref and ref.valid() and epg.lookupEventTime(ref, -1)
-			if ptr:
-				epglist.append(ptr)
-				ptr = epg.lookupEventTime(ref, ptr.getBeginTime(), +1)
-				if ptr:
-					epglist.append(ptr)
-		else:
-			self.is_now_next = True
+		epglist = self.getNowNextOrEPG(ref)
 		if epglist:
 			def eventViewClosed():
 				self.eventView = None
