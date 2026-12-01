@@ -64,6 +64,7 @@ from Tools import Notifications
 from Tools.Directories import pathExists, fileExists, fileReadLines, fileWriteLine, isPluginInstalled
 from Tools.KeyBindings import getKeyDescription, getKeyBindingKeys  # Used by Debug
 from Tools.BoundFunction import boundFunction
+from Tools.KeyBindings import getKeyDescription, getKeyBindingKeys
 
 # hack alert!
 from Screens.Menu import MainMenu, Menu, mdom
@@ -877,8 +878,8 @@ class InfoBarShowHide(InfoBarScreenSaver):
 			self.hide()
 			try:
 				self.openEventView(True)
-			except:
-				pass
+			except Exception:
+				print_exc()
 			self.EventViewIsShown = True
 			self.startHideTimer()
 		else:
@@ -3231,7 +3232,7 @@ class InfoBarInstantRecord:
 # Don't crash on errors...the sub-handlers trap and re-raise errors...
 		try:
 			moveServiceFiles(entry.Filename, trash, entry.name, allowCopy=False)
-		except:
+		except Exception:  # already logged by moveServiceFiles()
 			pass
 
 	def stopCurrentRecording(self, entry=-1):
@@ -3281,8 +3282,8 @@ class InfoBarInstantRecord:
 					# note that this is not an eServiceReference object
 					iService = self.session.nav.getCurrentService()
 					event = iService and iService.info().getEvent(0)
-		except:
-			pass
+		except Exception:
+			print_exc()
 
 		info["serviceref"] = service
 		info["event"] = event
@@ -3865,8 +3866,8 @@ class InfoBarServiceNotifications:
 		# print("[InfoBarGenerics]service end!")
 		try:
 			self.setSeekState(self.SEEK_STATE_PLAY)
-		except:
-			pass
+		except Exception:
+			print_exc()
 
 
 class InfoBarCueSheetSupport:
