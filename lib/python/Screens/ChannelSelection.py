@@ -44,7 +44,7 @@ from Screens.VirtualKeyBoard import VirtualKeyBoard
 from ServiceReference import ServiceReference
 from Tools.Alternatives import GetWithAlternative
 from Tools.BoundFunction import boundFunction
-from Tools.Directories import sanitizeFilename, isPluginInstalled
+from Tools.Directories import fileWriteLine, sanitizeFilename, isPluginInstalled
 from Tools.LoadPixmap import LoadPixmap
 import Tools.Notifications
 from Tools.NumericalTextInput import NumericalTextInput
@@ -630,9 +630,7 @@ class ChannelContextMenu(Screen):
 			del self.session.pip
 			if SystemInfo["LCDMiniTVPiP"] and int(config.lcd.minitvpipmode.value) >= 1:
 				print("[LCDMiniTV] disable PIP")
-				f = open("/proc/stb/lcd/mode", "w")
-				f.write(config.lcd.minitvmode.value)
-				f.close()
+				fileWriteLine("/proc/stb/lcd/mode", config.lcd.minitvmode.value)
 		self.session.pip = self.session.instantiateDialog(PictureInPicture)
 		self.session.pip.setAnimationMode(0)
 		self.session.pip.show()
@@ -645,27 +643,17 @@ class ChannelContextMenu(Screen):
 				self.session.pip.servicePath[1] = currentBouquet
 				if SystemInfo["LCDMiniTVPiP"] and int(config.lcd.minitvpipmode.value) >= 1:
 					print("[LCDMiniTV] enable PIP")
-					f = open("/proc/stb/lcd/mode", "w")
-					f.write(config.lcd.minitvpipmode.value)
-					f.close()
-					f = open("/proc/stb/vmpeg/1/dst_width", "w")
-					f.write("0")
-					f.close()
-					f = open("/proc/stb/vmpeg/1/dst_height", "w")
-					f.write("0")
-					f.close()
-					f = open("/proc/stb/vmpeg/1/dst_apply", "w")
-					f.write("1")
-					f.close()
+					fileWriteLine("/proc/stb/lcd/mode", config.lcd.minitvpipmode.value)
+					fileWriteLine("/proc/stb/vmpeg/1/dst_width", "0")
+					fileWriteLine("/proc/stb/vmpeg/1/dst_height", "0")
+					fileWriteLine("/proc/stb/vmpeg/1/dst_apply", "1")
 				self.close(True)
 			else:
 				self.session.pipshown = False
 				del self.session.pip
 				if SystemInfo["LCDMiniTVPiP"] and int(config.lcd.minitvpipmode.value) >= 1:
 					print("[LCDMiniTV] disable PIP")
-					f = open("/proc/stb/lcd/mode", "w")
-					f.write(config.lcd.minitvmode.value)
-					f.close()
+					fileWriteLine("/proc/stb/lcd/mode", config.lcd.minitvmode.value)
 				self.session.openWithCallback(self.close, MessageBox, _("Could not open picture in picture"), MessageBox.TYPE_ERROR)
 
 	def addServiceToBouquetSelected(self):
@@ -2862,18 +2850,10 @@ class PiPZapSelection(ChannelSelection):
 					self.setCurrentSelection(ref)
 					if SystemInfo["LCDMiniTVPiP"] and int(config.lcd.minitvpipmode.value) >= 1:
 						print("[LCDMiniTV] enable PIP")
-						f = open("/proc/stb/lcd/mode", "w")
-						f.write(config.lcd.minitvpipmode.value)
-						f.close()
-						f = open("/proc/stb/vmpeg/1/dst_width", "w")
-						f.write("0")
-						f.close()
-						f = open("/proc/stb/vmpeg/1/dst_height", "w")
-						f.write("0")
-						f.close()
-						f = open("/proc/stb/vmpeg/1/dst_apply", "w")
-						f.write("1")
-						f.close()
+						fileWriteLine("/proc/stb/lcd/mode", config.lcd.minitvpipmode.value)
+						fileWriteLine("/proc/stb/vmpeg/1/dst_width", "0")
+						fileWriteLine("/proc/stb/vmpeg/1/dst_height", "0")
+						fileWriteLine("/proc/stb/vmpeg/1/dst_apply", "1")
 					self.close(True)
 				else:
 					self.pipzapfailed = True
@@ -2881,9 +2861,7 @@ class PiPZapSelection(ChannelSelection):
 					del self.session.pip
 					if SystemInfo["LCDMiniTVPiP"] and int(config.lcd.minitvpipmode.value) >= 1:
 						print("[LCDMiniTV] disable PIP")
-						f = open("/proc/stb/lcd/mode", "w")
-						f.write(config.lcd.minitvmode.value)
-						f.close()
+						fileWriteLine("/proc/stb/lcd/mode", config.lcd.minitvmode.value)
 					self.close(None)
 
 	def cancel(self):
@@ -2893,9 +2871,7 @@ class PiPZapSelection(ChannelSelection):
 			del self.session.pip
 			if SystemInfo["LCDMiniTVPiP"] and int(config.lcd.minitvpipmode.value) >= 1:
 				print("[LCDMiniTV] disable PIP")
-				f = open("/proc/stb/lcd/mode", "w")
-				f.write(config.lcd.minitvmode.value)
-				f.close()
+				fileWriteLine("/proc/stb/lcd/mode", config.lcd.minitvmode.value)
 		self.correctChannelNumber()
 		self.close(None)
 
