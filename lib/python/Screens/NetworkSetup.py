@@ -2428,7 +2428,7 @@ class NetworkuShare(NSCommon, Screen):
 			self["labstop"].hide()
 			self["labrun"].show()
 			self["key_green"].setText(_("Stop"))
-			status_summary = self["status"].text + " " + self["labstop"].text
+			status_summary = self["status"].text + " " + self["labrun"].text
 		else:
 			self["labstop"].show()
 			self["labrun"].hide()
@@ -2791,7 +2791,7 @@ class NetworkMiniDLNA(NSCommon, Screen):
 			self["labstop"].hide()
 			self["labrun"].show()
 			self["key_green"].setText(_("Stop"))
-			status_summary = self["status"].text + " " + self["labstop"].text
+			status_summary = self["status"].text + " " + self["labrun"].text
 		else:
 			self["labstop"].show()
 			self["labrun"].hide()
