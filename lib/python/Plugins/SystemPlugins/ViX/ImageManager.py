@@ -45,7 +45,7 @@ def PLiDevice():
 		with open("/proc/stb/info/model", "r") as fd:
 			device_name = fd.readline().strip()
 		return device_name
-	except:
+	except OSError:
 		return "Unknown"
 
 
@@ -91,6 +91,13 @@ FEED_URLS = [
 autoImageManagerTimer = None
 
 
+def findPendingJob(name):
+	for job in Components.Task.job_manager.getPendingJobs():
+		if job.name.startswith(name):
+			return job
+	return None
+
+
 def cleanup():  # do in function to keep the namespace clean
 	restore_path = path.join(config.imagemanager.backuplocation.value, "imagebackups", "imagerestore")
 	if path.exists(restore_path):
@@ -121,10 +128,6 @@ def ImageManagerautostart(reason, session=None, **kwargs):
 		if autoImageManagerTimer is not None:
 			print("[ImageManager] Stop")
 			autoImageManagerTimer.stop()
-
-
-class tmp:
-	dir = None
 
 
 BackupTime = 0
@@ -432,10 +435,9 @@ class VIXImageManager(Screen):
 		self.BackupRunning = True
 		self["key_green"].setText(_("View progress"))
 		self["key_green"].show()
-		for job in Components.Task.job_manager.getPendingJobs():
-			if job.name.startswith(_("Image manager")):
-				break
-		self.showJobView(job)
+		job = findPendingJob(_("Image manager"))
+		if job:
+			self.showJobView(job)
 
 	def getImagesDownloaded(self):
 		def getImages(files):
@@ -476,10 +478,11 @@ class VIXImageManager(Screen):
 		self.BackupFiles = BackupFiles(self.session, backuptype=BackupFiles.TYPE_IMAGEMANAGER)
 		Components.Task.job_manager.AddJob(self.BackupFiles.createBackupJob())
 		Components.Task.job_manager.in_background = False
-		for job in Components.Task.job_manager.getPendingJobs():
-			if job.name.startswith(_("Backup manager")):
-				break
-		self.session.openWithCallback(self.keyRestore3, JobView, job, cancelable=False, backgroundable=False, afterEventChangeable=False, afterEvent="close")
+		job = findPendingJob(_("Backup manager"))
+		if job:
+			self.session.openWithCallback(self.keyRestore3, JobView, job, cancelable=False, backgroundable=False, afterEventChangeable=False, afterEvent="close")
+		else:
+			self.keyRestore3()
 
 	def keyRestore(self):
 		self.sel = self["list"].getCurrent()  # (name, link)
@@ -507,7 +510,6 @@ class VIXImageManager(Screen):
 			self.keyRestorez1(retval=False)
 
 	def keyRestorez0(self, retval):
-		print("[ImageManager][keyRestorez0] retval", retval)
 		if retval:
 			message = (_("Do you want to backup eMMC slots? This will add from 1 -> 5 minutes per eMMC slot"))
 			ybox = self.session.openWithCallback(self.keyRestorez1, MessageBox, message, default=True)
@@ -516,7 +518,6 @@ class VIXImageManager(Screen):
 			self.keyRestore1()
 
 	def keyRestorez1(self, retval):
-		print("[ImageManager][keyRestorez1] retval", retval)
 		if retval:
 			self.VuKexecCopyimage()
 		else:
@@ -630,8 +631,6 @@ class VIXImageManager(Screen):
 				kz0 = MTDKERNEL
 				rz0 = MTDROOTFS
 				CMD = "/usr/bin/ofgwrite -k%s -r%s '%s'" % (kz0, rz0, MAINDEST)  # slot0 treat as kernel/root only multiboot receiver
-				print(f"[ImageManager] kz0={kz0} rz0={rz0}")
-				print(f"[ImageManager] CMD={CMD}")
 			elif SystemInfo["HasHiSi"] and rootsubdir is None:  # sf8008 type receiver using SD card in multiboot
 				CMD = "/usr/bin/ofgwrite -r%s -k%s -m0 '%s'" % (self.MTDROOTFS, self.MTDKERNEL, MAINDEST)
 				print("[ImageManager] running commnd:%s slot = %s" % (CMD, self.multibootslot))
@@ -647,7 +646,6 @@ class VIXImageManager(Screen):
 				CMD = "/usr/bin/ofgwrite -r%s -c%s -m%s '%s'" % (self.MTDROOTFS, SystemInfo["MultiBootSlot"], self.multibootslot, MAINDEST)
 			else:
 				CMD = "/usr/bin/ofgwrite -r -k -m%s '%s'" % (self.multibootslot, MAINDEST)  # Normal multiboot
-			print(f"[ImageManager] running flash Console command={CMD}")
 		print(f"[ImageManager] running command:{CMD} root:{getattr(self, 'MTDROOTFS', 'not set')}")
 		self.Console.ePopen(CMD, self.ofgwriteResult)
 		fbInstance = fbClass.getInstance()
@@ -679,7 +677,7 @@ class VIXImageManager(Screen):
 			tmp_dir = tempfile.mkdtemp(prefix="ImageManagerFlash")
 			_mount(self.mtdboot, tmp_dir)  # synchronous: STARTUP is checked straight after
 			if pathExists(path.join(tmp_dir, "STARTUP")):
-				copyfile(path.join(tmp_dir, SystemInfo["canMultiBoot"][self.multibootslot]["startupfile"].replace("boxmode=12'", "boxmode=1'")), path.join(tmp_dir, "STARTUP"))
+				copyfile(path.join(tmp_dir, SystemInfo["canMultiBoot"][self.multibootslot]["startupfile"]), path.join(tmp_dir, "STARTUP"))
 			else:
 				self.session.open(MessageBox, _("Multiboot ERROR! - no STARTUP in boot partition."), MessageBox.TYPE_INFO, timeout=20)
 			_unmountAndRemove(tmp_dir)
@@ -700,7 +698,6 @@ class VIXImageManager(Screen):
 			retval = True
 		else:
 			name_split = name.split("-")
-			print("[ImageManager][isVuKexecCompatibleImage] name_split", name_split)
 			if len(name_split) > 1 and name_split[0] in ("openbh", "openvix", "openpli") and name[-8:] == "_usb.zip":  # "_usb.zip" only in build server images
 				parts = name_split[1].split(".")
 				if name_split[0] == "openpli" and name_split[1] == "develop":
@@ -711,7 +708,6 @@ class VIXImageManager(Screen):
 						retval = True
 					if name_split[0] == "openvix":
 						retval = True
-		print(f"[ImageManager][isVuKexecCompatibleImage] retval={retval}")
 		return retval
 
 	def VuKexecCopyimage(self):
@@ -1528,7 +1524,7 @@ class ImageBackup(Screen):
 		if (path.exists(f"{self.MAINDEST}/{self.ROOTFSFILE}") and path.exists(f"{self.MAINDEST}/{self.KERNELFILE}")) or (MODEL in ("h9", "i55plus") and self.h9root):
 			for root, dirs, files in walk(self.MAINDEST):
 				for momo in dirs:
-					chmod(path.join(root, momo), 0o644)
+					chmod(path.join(root, momo), 0o755)
 				for momo in files:
 					chmod(path.join(root, momo), 0o644)
 			print("[ImageManager] Stage5: Image created in " + self.MAINDESTROOT)
@@ -1546,7 +1542,6 @@ class ImageBackup(Screen):
 		# self.commands.append(f"7za a -r -bt -bd {self.MAINDESTROOT}{self.VuSlot0}{self.usbType}.zip {self.MAINDESTROOT}/*")
 		self.commands.append(f"cd {self.MAINDESTROOT} && zip -r {self.MAINDESTROOT}{self.VuSlot0}{self.usbType}.zip *")
 		self.commands.append("rm -rf " + self.MAINDESTROOT)
-		print(f"[ImageManager] doBackup6:{self.commands}")
 		self.ConsoleB.eBatch(self.commands, self.Stage6Complete, debug=True)
 
 	def Stage6Complete(self, answer=None):
@@ -1749,10 +1744,9 @@ class ImageManagerDownload(Screen):
 			headers, fileurl = self.processAuthLogin(currentSelected[0][1])
 			fileloc = self.BackupDirectory + selectedimage
 			Tools.CopyFiles.downloadFile(fileurl, fileloc, selectedimage.replace("_usb", ""), headers=headers)
-			for job in Components.Task.job_manager.getPendingJobs():
-				if job.name.startswith(_("Downloading")):
-					break
-			self.showJobView(job)
+			job = findPendingJob(_("Downloading"))
+			if job:
+				self.showJobView(job)
 			self.close()
 
 	def showJobView(self, job):
