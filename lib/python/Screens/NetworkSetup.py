@@ -1675,6 +1675,7 @@ class NetworkMountsMenu(Screen, HelpableScreen):
 
 class NetworkService(NSCommon, Screen):
 	"""A service with only a start/stop and an autostart: package is the package to install and remove, None when it is always there."""
+
 	def __init__(self, session, title, summaryTitle, initScript, process, package=None, rebootAtEnd=False, logScreen=None):
 		Screen.__init__(self, session)
 		self.setTitle(title)
@@ -1806,6 +1807,7 @@ class NetworkTelnet(NetworkService):
 
 class NetworkSetupService(NSCommon, Screen):
 	"""A service with its own setup screen, whose settings the subclass shows in updateSettings."""
+
 	def __init__(self, session, title, summaryTitle, initScript, process, setupScreen, logScreen):
 		Screen.__init__(self, session)
 		self.setTitle(title)
@@ -1930,6 +1932,7 @@ class NetworkInadyn(NetworkSetupService):
 							line = line[14:]
 							self["sactive"].show()
 						self["labsys"].setText(line)
+
 
 class NetworkInadynSetup(ConfigListScreen, HelpableScreen, Screen):
 	def __init__(self, session):
@@ -2190,6 +2193,7 @@ class NetworkuShare(NetworkSetupService):
 						self["dlnainactive"].hide()
 			f.close()
 >>>>>>> efa95a7 ([NetworkSetup] share the status screen code of Inadyn, uShare and MiniDLNA)
+
 
 class NetworkuShareSetup(ConfigListScreen, HelpableScreen, Screen):
 	def __init__(self, session):
@@ -2522,6 +2526,7 @@ class NetworkMiniDLNA(NetworkSetupService):
 			f.close()
 >>>>>>> efa95a7 ([NetworkSetup] share the status screen code of Inadyn, uShare and MiniDLNA)
 
+
 class NetworkMiniDLNASetup(ConfigListScreen, HelpableScreen, Screen):
 	def __init__(self, session):
 		Screen.__init__(self, session)
@@ -2658,6 +2663,7 @@ class MiniDLNASelection(uShareSelection):
 	def __init__(self, session, mediafolders):
 		uShareSelection.__init__(self, session, mediafolders)
 		self.skinName = "uShareSelection"
+
 
 class NetworkMiniDLNALog(LogBase):
 	def __init__(self, session):
