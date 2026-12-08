@@ -5,7 +5,7 @@ import tempfile
 import struct
 
 from enigma import eTimer, fbClass
-from os import path, stat, system, mkdir, makedirs, listdir, remove, rmdir, sep as ossep, statvfs, chmod, walk
+from os import path, stat, system, mkdir, makedirs, listdir, remove, sep as ossep, statvfs, chmod, walk
 from shutil import copyfile, move, rmtree
 from time import localtime, time, strftime, mktime
 
@@ -28,7 +28,7 @@ from Screens.TaskView import JobView
 from Screens.TextBox import TextBox
 from Tools.Directories import fileExists, pathExists
 import Tools.CopyFiles
-from Tools.Multiboot import GetImagelist, getFilesystemType, getNewMultibootFlashOptions
+from Tools.Multiboot import GetImagelist, getFilesystemType, getNewMultibootFlashOptions, _mount, _unmountAndRemove
 from Tools.Notifications import AddPopupWithCallback
 
 from . import getMountChoices, getMountDefault
@@ -318,7 +318,12 @@ class VIXImageManager(Screen):
 				config.imagemanager.backuplocation.save()
 				self["lab1"].setText(_("The chosen location does not exist, using /media/hdd.") + "\n" + _("Select an image to flash."))
 			else:
-				s = statvfs(config.imagemanager.backuplocation.value)
+				try:
+					s = statvfs(config.imagemanager.backuplocation.value)
+				except OSError as err:  # e.g. a dead network mount or a pulled USB device
+					print(f"[ImageManager][populate_List] statvfs failed: {err}")
+					self["lab1"].setText(_("Device: ") + config.imagemanager.backuplocation.value + "\n" + _("Unable to read from the backup device. Please check that it is accessible."))
+					return
 				self["lab1"].setText(_("Device: ") + path.normpath(config.imagemanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select an image to flash."))
 			self.BackupDirectory = path.join(config.imagemanager.backuplocation.value, "imagebackups", "")
 			try:
@@ -576,6 +581,7 @@ class VIXImageManager(Screen):
 
 	def keyRestore3(self, *args, **kwargs):
 		self.restore_infobox = self.session.open(MessageBox, _("Please wait while the flash prepares."), MessageBox.TYPE_INFO, timeout=240, enable_input=False)
+		self.restore_infobox.onClose.append(self.restoreInfoboxClosed)
 		if config.imagemanager.backuplocation.value.startswith(("/media/autofs", "/media/net")):
 			self.TEMPDESTROOT = tempfile.mkdtemp(prefix="imageRestore")
 		else:
@@ -584,17 +590,25 @@ class VIXImageManager(Screen):
 		if self.sel[1].endswith(".zip"):
 			if not path.exists(self.TEMPDESTROOT):
 				mkdir(self.TEMPDESTROOT, 0o755)
-			self.Console.ePopen("unzip -o %s -d %s" % (self.sel[1], self.TEMPDESTROOT), self.keyRestore4)
+			self.Console.ePopen("unzip -o '%s' -d '%s'" % (self.sel[1], self.TEMPDESTROOT), self.keyRestore4)
 		else:
 			self.TEMPDESTROOT = self.sel[1]
 			self.keyRestore4(0, 0)
 
+	def restoreInfoboxClosed(self):
+		self.restore_infobox = None
+
+	def closeRestoreInfobox(self, *args):  # it may already have closed itself on its timeout, and closing it twice is fatal
+		if self.restore_infobox:
+			self.restore_infobox.close()
+
 	def keyRestore4(self, result, retval, extra_args=None):
 		if retval == 0:
-			self.session.openWithCallback(self.restore_infobox.close, MessageBox, _("Flash image unzip successful."), MessageBox.TYPE_INFO, timeout=4)
+			if self.restore_infobox:  # no second MessageBox here: one that times out while another dialog is on top crashes enigma2
+				self.restore_infobox["text"].setText(_("Flash image unzip successful."))
 			self.keyRestore6()
 		else:
-			self.session.openWithCallback(self.restore_infobox.close, MessageBox, _("Unzip error (also sent to any debug log):\n%s") % result, MessageBox.TYPE_INFO, timeout=20)
+			self.session.openWithCallback(self.closeRestoreInfobox, MessageBox, _("Unzip error (also sent to any debug log):\n%s") % result, MessageBox.TYPE_INFO, timeout=20)
 			print("[ImageManager] unzip failed:\n", result)
 			self.close()
 
@@ -645,13 +659,11 @@ class VIXImageManager(Screen):
 		if fbInstance:
 			fbInstance.unlock()
 		print("[ImageManager] ofgwrite retval :", retval)
+		self.closeRestoreInfobox()
 		if retval == 0:
 			if SystemInfo["HasHiSi"] and not SystemInfo["HasNewMultiboot"] and SystemInfo["HasRootSubdir"] is False and self.HasSDmmc is False:  # sf8008 receiver 1 eMMC parition, No SD card
 				self.session.open(TryQuitMainloop, 2)
-			if SystemInfo["HasMultibootFlags"]:
-				print("[ImageManager] setting slot %s to flag file\n" % self.multibootslot)
-				with open('/dev/block/by-name/flag', 'wb') as f:
-					f.write(struct.pack("B", int(self.multibootslot)))
+				return
 			if SystemInfo["canMultiBoot"]:
 				message = _("Your %s %s has successfully flashed slot %s, enter 'Yes' to reboot new image or 'No' to return to Enigma2.") % (DISPLAYBRAND, MACHINENAME, self.multibootslot)
 				ybox = self.session.openWithCallback(self.FlashQuestion, MessageBox, message, MessageBox.TYPE_YESNO, timeout=30)
@@ -659,20 +671,25 @@ class VIXImageManager(Screen):
 			else:
 				self.session.open(TryQuitMainloop, 2)
 		else:
-			self.session.openWithCallback(self.restore_infobox.close, MessageBox, _("ofgwrite error (also sent to any debug log):\n%s") % result, MessageBox.TYPE_INFO, timeout=20)
+			self.session.open(MessageBox, _("ofgwrite error (also sent to any debug log):\n%s") % result, MessageBox.TYPE_INFO, timeout=20)
 			print("[ImageManager] OFGWriteResult failed:\n", result)
 
 	def FlashQuestion(self, answer):
 		if answer is True:
 			tmp_dir = tempfile.mkdtemp(prefix="ImageManagerFlash")
-			Console().ePopen("mount %s %s" % (self.mtdboot, tmp_dir))
+			_mount(self.mtdboot, tmp_dir)  # synchronous: STARTUP is checked straight after
 			if pathExists(path.join(tmp_dir, "STARTUP")):
 				copyfile(path.join(tmp_dir, SystemInfo["canMultiBoot"][self.multibootslot]["startupfile"].replace("boxmode=12'", "boxmode=1'")), path.join(tmp_dir, "STARTUP"))
 			else:
 				self.session.open(MessageBox, _("Multiboot ERROR! - no STARTUP in boot partition."), MessageBox.TYPE_INFO, timeout=20)
-			Console().ePopen('umount %s' % tmp_dir)
-			if not path.ismount(tmp_dir):
-				rmdir(tmp_dir)
+			_unmountAndRemove(tmp_dir)
+			if SystemInfo["HasMultibootFlags"]:  # only now: answering "No" must leave the box booting the current slot
+				print("[ImageManager] setting slot %s to flag file" % self.multibootslot)
+				try:
+					with open("/dev/block/by-name/flag", "wb") as f:
+						f.write(struct.pack("B", int(self.multibootslot)))
+				except OSError as err:
+					print(f"[ImageManager] Error: unable to write the boot flag: {err}")
 			self.session.open(TryQuitMainloop, 2)
 		else:
 			self.close()
@@ -704,9 +721,10 @@ class VIXImageManager(Screen):
 		result = [line.strip().split(" ") for line in lines]
 		print("[ImageManager][VuKexecCopyimage] result", result)
 		for item in result:
-			if '/media/hdd' in item[1] and "/dev/sd" in item[0]:
+			if len(item) > 1 and item[1] == "/media/hdd" and "/dev/sd" in item[0]:
 				installedHDD = True
 				break
+		commands = []
 		if installedHDD and pathExists("/media/hdd"):
 			if not pathExists("/media/hdd/%s" % BOXTYPE):
 				mkdir("/media/hdd/%s" % BOXTYPE)
@@ -714,9 +732,15 @@ class VIXImageManager(Screen):
 				if pathExists("/linuxrootfs%s" % slotnum):
 					if pathExists("/media/hdd/%s/linuxrootfs%s/" % (BOXTYPE, slotnum)):
 						rmtree("/media/hdd/%s/linuxrootfs%s" % (BOXTYPE, slotnum), ignore_errors=True)
-					Console().ePopen("cp -R /linuxrootfs%s . /media/hdd/%s/" % (slotnum, BOXTYPE))
+					commands.append("cp -R /linuxrootfs%s /media/hdd/%s/" % (slotnum, BOXTYPE))
 		if not installedHDD:
 			self.session.open(MessageBox, _("ImageManager - no HDD unable to backup Vu Multiboot eMMC slots"), MessageBox.TYPE_INFO, timeout=5)
+		if commands:
+			self.Console.eBatch(commands, self.VuKexecFlashSlot0, debug=True)  # the copies must finish before slot0 is flashed over the eMMC
+		else:
+			self.VuKexecFlashSlot0()
+
+	def VuKexecFlashSlot0(self, *args):
 		self.multibootslot = 0												# set slot0 to be flashed
 		self.Console.ePopen("umount /proc/cmdline", self.keyRestore3)		# tell ofgwrite not Vu Multiboot
 
@@ -845,6 +869,7 @@ class AutoImageManagerTimer:
 			self.backupupdate(60)
 
 	def doBackup(self, answer):
+		global BackupTime
 		now = int(time())
 		if answer is False:
 			if config.imagemanager.backupretrycount.value < 2:
@@ -1063,8 +1088,12 @@ class ImageBackup(Screen):
 			print(str(e))
 			print("[ImageManager] Device: " + self.BackupDevice + ", I don't seem to have write access to this device.")
 
-		s = statvfs(self.BackupDevice)
-		free = (s.f_bsize * s.f_bavail) // (1024 * 1024)
+		try:
+			s = statvfs(self.BackupDevice)
+			free = (s.f_bsize * s.f_bavail) // (1024 * 1024)
+		except OSError as err:  # e.g. a dead network mount or a pulled USB device
+			print(f"[ImageManager] JobStart: statvfs failed: {err}")
+			free = 0
 		if int(free) < 200:
 			AddPopupWithCallback(
 				self.BackupComplete,
@@ -1545,6 +1574,8 @@ class ImageBackup(Screen):
 						remove(self.BackupDirectory + fil)
 		except Exception as err:
 			print("[ImageManager] BackupComplete: error while pruning", err)
+		if autoImageManagerTimer is None:
+			return
 		if config.imagemanager.schedule.value:
 			atLeast = 60
 			autoImageManagerTimer.backupupdate(atLeast)
@@ -1637,7 +1668,7 @@ class ImageManagerDownload(Screen):
 				and config.imagemanager.developer_password.value != config.imagemanager.developer_password.default:
 				url = path.join(url, config.imagemanager.developer_username.value, config.imagemanager.developer_password.value)
 			try:
-				self.imagesList = dict(json.load(urlopen(url)))
+				self.imagesList = dict(json.load(urlopen(url, timeout=10)))
 			except Exception:
 				print("[ImageManager] no images available for: the '%s' at '%s'" % (boxtype, url))
 				return
@@ -1660,11 +1691,7 @@ class ImageManagerDownload(Screen):
 			# print("[ImageManager] [GetImageDistro] imglist: %s" % imglist)
 			self["list"].setList(imglist)
 			if self.setIndex:
-				self["list"].moveToIndex(self.setIndex if self.setIndex < len(list) else len(list) - 1)
-				if self["list"].getCurrent()[0][1] == "Expander":
-					self.setIndex -= 1
-					if self.setIndex:
-						self["list"].moveToIndex(self.setIndex if self.setIndex < len(list) else len(list) - 1)
+				self["list"].moveToIndex(min(self.setIndex, len(imglist) - 1))
 				self.setIndex = 0
 			self.selectionChanged()
 
@@ -1703,6 +1730,7 @@ class ImageManagerDownload(Screen):
 				self.expanded.remove(currentSelected[0][0])
 			else:
 				self.expanded.append(currentSelected[0][0])
+			self.setIndex = self["list"].getSelectedIndex()  # the category stays at this index when it is expanded or collapsed
 			self.getImageDistro()
 
 		elif currentSelected[0][1] != "Waiter":
