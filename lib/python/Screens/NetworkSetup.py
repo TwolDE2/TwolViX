@@ -911,6 +911,7 @@ class AdapterSetupConfiguration(Screen, HelpableScreen):
 			import errno
 		except ImportError:
 			return False
+
 		try:
 			system("ifconfig %s up" % iface)
 			list(Cell.all(iface))
@@ -2057,31 +2058,7 @@ class NetworkuShare(NetworkSetupService):
 
 	def updateSettings(self):
 		if not fileExists("/tmp/uShare.log"):
-<<<<<<< HEAD
-			with open("/tmp/uShare.log", "w") as f:
-				f.write("")
-		if ServiceIsEnabled("ushare"):
-			self["labdisabled"].hide()
-			self["labactive"].show()
-			self.my_ushare_active = True
-			autostartstatus_summary = self["autostart"].text + " " + self["labactive"].text
-		else:
-			self["labactive"].hide()
-			self["labdisabled"].show()
-			autostartstatus_summary = self["autostart"].text + " " + self["labdisabled"].text
-		if ushare_process:
-			self.my_ushare_run = True
-		if self.my_ushare_run:
-			self["labstop"].hide()
-			self["labrun"].show()
-			self["key_green"].setText(_("Stop"))
-			status_summary = self["status"].text + " " + self["labrun"].text
-		else:
-			self["labstop"].show()
-			self["labrun"].hide()
-			self["key_green"].setText(_("Start"))
-			status_summary = self["status"].text + " " + self["labstop"].text
-
+			open("/tmp/uShare.log", "w").close()
 		if fileExists("/etc/ushare.conf"):
 			with open("/etc/ushare.conf", "r") as f:
 				for line in f.readlines():
@@ -2130,69 +2107,6 @@ class NetworkuShare(NetworkSetupService):
 						else:
 							self["dlnaactive"].show()
 							self["dlnainactive"].hide()
-		title = _("uShare Setup")
-
-		for cb in self.onChangedEntry:
-			cb(title, status_summary, autostartstatus_summary)
-
-	def setupushare(self):
-		self.session.openWithCallback(self.setupClosed, NetworkuShareSetup)
-
-	def ushareLog(self):
-		self.session.open(NetworkuShareLog)
-
-=======
-			open("/tmp/uShare.log", "w").close()
-		if fileExists("/etc/ushare.conf"):
-			f = open("/etc/ushare.conf", "r")
-			for line in f.readlines():
-				line = line.strip()
-				if line.startswith("USHARE_NAME="):
-					line = line[12:]
-					self["labuser"].setText(line)
-				elif line.startswith("USHARE_IFACE="):
-					line = line[13:]
-					self["labiface"].setText(line)
-				elif line.startswith("USHARE_PORT="):
-					line = line[12:]
-					self["labport"].setText(line)
-				elif line.startswith("USHARE_TELNET_PORT="):
-					line = line[19:]
-					self["labtelnetport"].setText(line)
-				elif line.startswith("USHARE_DIR="):
-					line = line[11:]
-					self.mediafolders = line
-					self["labsharedir"].setText(line)
-				elif line.startswith("ENABLE_WEB="):
-					if line[11:] == "no":
-						self["webactive"].hide()
-						self["webinactive"].show()
-					else:
-						self["webactive"].show()
-						self["webinactive"].hide()
-				elif line.startswith("ENABLE_TELNET="):
-					if line[14:] == "no":
-						self["telnetactive"].hide()
-						self["telnetinactive"].show()
-					else:
-						self["telnetactive"].show()
-						self["telnetinactive"].hide()
-				elif line.startswith("ENABLE_XBOX="):
-					if line[12:] == "no":
-						self["xboxactive"].hide()
-						self["xboxinactive"].show()
-					else:
-						self["xboxactive"].show()
-						self["xboxinactive"].hide()
-				elif line.startswith("ENABLE_DLNA="):
-					if line[12:] == "no":
-						self["dlnaactive"].hide()
-						self["dlnainactive"].show()
-					else:
-						self["dlnaactive"].show()
-						self["dlnainactive"].hide()
-			f.close()
->>>>>>> efa95a7 ([NetworkSetup] share the status screen code of Inadyn, uShare and MiniDLNA)
 
 
 class NetworkuShareSetup(ConfigListScreen, HelpableScreen, Screen):
@@ -2430,7 +2344,6 @@ class NetworkMiniDLNA(NetworkSetupService):
 
 	def updateSettings(self):
 		if fileExists("/etc/minidlna.conf"):
-<<<<<<< HEAD
 			with open("/etc/minidlna.conf", "r") as f:
 				for line in f.readlines():
 					line = line.strip()
@@ -2471,61 +2384,6 @@ class NetworkMiniDLNA(NetworkSetupService):
 						else:
 							self["dlnaactive"].show()
 							self["dlnainactive"].hide()
-		title = _("MiniDLNA Setup")
-
-		for cb in self.onChangedEntry:
-			cb(title, status_summary, autostartstatus_summary)
-
-	def setupminidlna(self):
-		self.session.openWithCallback(self.setupClosed, NetworkMiniDLNASetup)
-
-	def minidlnaLog(self):
-		self.session.open(NetworkMiniDLNALog)
-
-=======
-			f = open("/etc/minidlna.conf", "r")
-			for line in f.readlines():
-				line = line.strip()
-				if line.startswith("friendly_name="):
-					line = line[14:]
-					self["labuser"].setText(line)
-				elif line.startswith("network_interface="):
-					line = line[18:]
-					self["labiface"].setText(line)
-				elif line.startswith("port="):
-					line = line[5:]
-					self["labport"].setText(line)
-				elif line.startswith("serial="):
-					line = line[7:]
-					self["labserialno"].setText(line)
-				elif line.startswith("media_dir="):
-					line = line[10:]
-					self.mediafolders = line
-					self["labsharedir"].setText(line)
-				elif line.startswith("inotify="):
-					if line[8:] == "no":
-						self["inotifyactive"].hide()
-						self["inotifyinactive"].show()
-					else:
-						self["inotifyactive"].show()
-						self["inotifyinactive"].hide()
-				elif line.startswith("enable_tivo="):
-					if line[12:] == "no":
-						self["tivoactive"].hide()
-						self["tivoinactive"].show()
-					else:
-						self["tivoactive"].show()
-						self["tivoinactive"].hide()
-				elif line.startswith("strict_dlna="):
-					if line[12:] == "no":
-						self["dlnaactive"].hide()
-						self["dlnainactive"].show()
-					else:
-						self["dlnaactive"].show()
-						self["dlnainactive"].hide()
-			f.close()
->>>>>>> efa95a7 ([NetworkSetup] share the status screen code of Inadyn, uShare and MiniDLNA)
-
 
 class NetworkMiniDLNASetup(ConfigListScreen, HelpableScreen, Screen):
 	def __init__(self, session):
