@@ -345,7 +345,9 @@ class NetworkAdapterSelection(Screen, HelpableScreen):
 			self.session.openWithCallback(self.AdapterSetupClosed, AdapterSetupConfiguration, selection[0])
 
 	def AdapterSetupClosed(self, *ret):
-		if len(self.adapters) == 1:
+		if ret and ret[0] is True:  # "exit all"
+			self.close(True)
+		elif len(self.adapters) == 1:
 			self.close()
 		else:
 			self.updateList()
@@ -866,6 +868,7 @@ class AdapterSetupConfiguration(Screen, HelpableScreen):
 		self["OkCancelActions"] = HelpableActionMap(self, "OkCancelActions",
 		{
 			"cancel": (self.close, _("Exit network adapter setup menu")),
+			"close": (self.closeRecursive, _("Exit all menus")),
 			"ok": (self.ok, _("Select menu entry")),
 		})
 
@@ -902,6 +905,9 @@ class AdapterSetupConfiguration(Screen, HelpableScreen):
 			if error_no not in (errno.EOPNOTSUPP, errno.ENODEV, errno.EPERM):
 				print(f"[AdapterSetupConfiguration] error:{error_no} {error_str}")
 		return False
+
+	def closeRecursive(self):
+		self.close(True)
 
 	def ok(self):
 		self.title = _("Network Setup") + " - " + _("Processing, please wait")
@@ -1035,7 +1041,9 @@ class AdapterSetupConfiguration(Screen, HelpableScreen):
 		return menu
 
 	def AdapterSetupClosed(self, *ret):
-		if ret is not None and len(ret):
+		if ret and ret[0] is True:  # "exit all"
+			self.close(True)
+		elif ret is not None and len(ret):
 			if ret[0] == "ok" and (iNetwork.isWirelessInterface(self.iface) and iNetwork.getAdapterAttribute(self.iface, "up") is True):
 				if wirelessLan:
 					if self.queryWirelessDevice(self.iface):
@@ -1573,6 +1581,7 @@ class NetworkMountsMenu(Screen, HelpableScreen):
 		self["OkCancelActions"] = HelpableActionMap(self, "OkCancelActions",
 		{
 			"cancel": (self.close, _("Exit mounts setup menu")),
+			"close": (self.closeRecursive, _("Exit all menus")),
 			"ok": (self.ok, _("Select menu entry")),
 		})
 
@@ -1601,6 +1610,9 @@ class NetworkMountsMenu(Screen, HelpableScreen):
 			desc = ""
 		for cb in self.onChangedEntry:
 			cb(name, desc)
+
+	def closeRecursive(self):
+		self.close(True)
 
 	def ok(self):
 		if self["menulist"].getCurrent()[1][0] == "extendedSetup":
