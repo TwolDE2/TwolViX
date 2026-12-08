@@ -2385,6 +2385,7 @@ class NetworkMiniDLNA(NetworkSetupService):
 							self["dlnaactive"].show()
 							self["dlnainactive"].hide()
 
+
 class NetworkMiniDLNASetup(ConfigListScreen, HelpableScreen, Screen):
 	def __init__(self, session):
 		Screen.__init__(self, session)
