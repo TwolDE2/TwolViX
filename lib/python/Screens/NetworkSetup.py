@@ -459,6 +459,8 @@ class NetworkMacSetup(Setup):
 				with open("/etc/enigma2/hwmac", "w") as f:
 					f.write(self.getConfigMac.value)
 			self.restartLan()
+		else:
+			self.close()
 
 	def run(self):
 		self.keySave()
