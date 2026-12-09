@@ -29,7 +29,6 @@ from Screens.TextBox import TextBox
 from Tools.Directories import fileExists, pathExists
 import Tools.CopyFiles
 from Tools.Multiboot import GetImagelist, getFilesystemType, getNewMultibootFlashOptions, _mount, _unmountAndRemove
-from Tools.Notifications import AddPopupWithCallback
 
 from . import getMountChoices, getMountDefault
 
@@ -117,17 +116,11 @@ cleanup()
 
 
 def ImageManagerautostart(reason, session=None, **kwargs):
-	"""called with reason=1 to during /sbin/shutdown.sysvinit, with reason=0 at startup?"""
+	"""called at session start"""
 	global autoImageManagerTimer
-	if reason == 0:
-		print("[ImageManager] AutoStart Enabled")
-		if session is not None:
-			if autoImageManagerTimer is None:
-				autoImageManagerTimer = AutoImageManagerTimer(session)
-	else:
-		if autoImageManagerTimer is not None:
-			print("[ImageManager] Stop")
-			autoImageManagerTimer.stop()
+	print("[ImageManager] AutoStart Enabled")
+	if session is not None and autoImageManagerTimer is None:
+		autoImageManagerTimer = AutoImageManagerTimer(session)
 
 
 BackupTime = 0
@@ -294,45 +287,22 @@ class VIXImageManager(Screen):
 		Components.Task.job_manager.in_background = in_background
 
 	def populate_List(self):
-		# --------------------------------------------------------------------------------------
-		# TO DO:
-		#
-		# As far as I can work out this section is complete nonsense because:
-		# 1) In the case of ConfigSelection, if the value in the settings file is not in
-		#    the "choices" list that value will not be loaded. Instead .value will return
-		#    the default. In a case where "choices" list is zero length .value will return "".
-		#
-		# 2) Any swapping from the value in the settings file to /media/hdd would have been
-		#    done internally inside the ConfigSelection before this code is ever reached.
-		#
-		# So the only time we would see the "Device: None available" message is if "choices"
-		# is zero length. And we would never see the "The chosen location does not exist,
-		# using /media/hdd." message ever. And "Press 'Menu' to select a storage device"
-		# would not be of any help because "Backup location" would not be populated.
-		# --------------------------------------------------------------------------------------
-		mount = config.imagemanager.backuplocation.value, path.normpath(config.imagemanager.backuplocation.value)
-		hdd = "/media/hdd/", "/media/hdd"
 		self["mainactions"].setEnabled(False)
 		self.mountAvailable = False
 		self["key_red"].hide()
 		self["key_green"].hide()
 		self["key_yellow"].hide()
 		self["key_blue"].hide()
-		if mount not in config.imagemanager.backuplocation.choices.choices and hdd not in config.imagemanager.backuplocation.choices.choices:
+		if not config.imagemanager.backuplocation.choices.choices:  # the location is always one of the choices, unless there are none
 			self["lab1"].setText(_("Device: None available") + "\n" + _("Press 'Menu' to select a storage device"))
 		else:
-			if mount not in config.imagemanager.backuplocation.choices.choices:
-				config.imagemanager.backuplocation.value = hdd[0]
-				config.imagemanager.backuplocation.save()
-				self["lab1"].setText(_("The chosen location does not exist, using /media/hdd.") + "\n" + _("Select an image to flash."))
-			else:
-				try:
-					s = statvfs(config.imagemanager.backuplocation.value)
-				except OSError as err:  # e.g. a dead network mount or a pulled USB device
-					print(f"[ImageManager][populate_List] statvfs failed: {err}")
-					self["lab1"].setText(_("Device: ") + config.imagemanager.backuplocation.value + "\n" + _("Unable to read from the backup device. Please check that it is accessible."))
-					return
-				self["lab1"].setText(_("Device: ") + path.normpath(config.imagemanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select an image to flash."))
+			try:
+				s = statvfs(config.imagemanager.backuplocation.value)
+			except OSError as err:  # e.g. a dead network mount or a pulled USB device
+				print(f"[ImageManager][populate_List] statvfs failed: {err}")
+				self["lab1"].setText(_("Device: ") + config.imagemanager.backuplocation.value + "\n" + _("Unable to read from the backup device. Please check that it is accessible."))
+				return
+			self["lab1"].setText(_("Device: ") + path.normpath(config.imagemanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select an image to flash."))
 			self.BackupDirectory = path.join(config.imagemanager.backuplocation.value, "imagebackups", "")
 			try:
 				if not path.exists(self.BackupDirectory):
@@ -491,8 +461,18 @@ class VIXImageManager(Screen):
 		Components.Task.job_manager.in_background = False
 		job = findPendingJob(_("Backup manager"))
 		if job:
-			self.session.openWithCallback(self.keyRestore3, JobView, job, cancelable=False, backgroundable=False, afterEventChangeable=False, afterEvent="close")
+			self.session.openWithCallback(self.settingsBackupDone, JobView, job, cancelable=False, backgroundable=False, afterEventChangeable=False, afterEvent="close")
 		else:
+			self.settingsBackupDone()
+
+	def settingsBackupDone(self, *args):
+		if self.BackupFiles.backupSucceeded:
+			self.keyRestore3()
+		else:
+			self.session.openWithCallback(self.settingsBackupFailedAnswer, MessageBox, _("The settings backup failed. Do you want to continue anyway?"), MessageBox.TYPE_YESNO, default=False)
+
+	def settingsBackupFailedAnswer(self, answer):
+		if answer:
 			self.keyRestore3()
 
 	def keyRestore(self):
@@ -909,6 +889,7 @@ class AutoImageManagerTimer:
 			sched_t = int(mktime((sched.tm_year, sched.tm_mon, sched.tm_mday, 12, 0, 0, sched.tm_wday, sched.tm_yday, sched.tm_isdst)))
 			config.imagemanager.lastbackup.value = sched_t
 			config.imagemanager.lastbackup.save()
+			self.backupupdate(60)  # set the next backup now, as BackupComplete is not reached when the job fails
 		# self.close()
 
 
@@ -1001,6 +982,7 @@ class ImageBackup(Screen):
 		self.swapdevice = ""
 		self.RamChecked = False
 		self.SwapCreated = False
+		self.startError = None
 		self.Stage1Completed = False
 		self.Stage2Completed = False
 		self.Stage3Completed = False
@@ -1016,11 +998,11 @@ class ImageBackup(Screen):
 		task.weighting = 5
 
 		task = Components.Task.ConditionTask(job, _("Checking free RAM.."), timeoutCount=10)
-		task.check = lambda: self.RamChecked
+		task.check = self.checkRam
 		task.weighting = 5
 
 		task = Components.Task.ConditionTask(job, _("Creating SWAP.."), timeoutCount=120)
-		task.check = lambda: self.SwapCreated
+		task.check = self.checkSwap
 		task.weighting = 5
 
 		task = Components.Task.PythonTask(job, _("Backing up kernel..."))
@@ -1083,7 +1065,7 @@ class ImageBackup(Screen):
 	def JobStart(self):
 		if not self.slotKnown:
 			print("[ImageManager] Backup abandoned: the running image slot is unknown.")
-			AddPopupWithCallback(self.BackupComplete, _("The backup cannot be made because the running image slot could not be identified."), MessageBox.TYPE_INFO, 10, "SlotUnknownNotification")
+			self.startError = _("The backup cannot be made because the running image slot could not be identified.")
 			return
 		try:
 			if not path.exists(self.BackupDirectory):
@@ -1102,15 +1084,14 @@ class ImageBackup(Screen):
 			print(f"[ImageManager] JobStart: statvfs failed: {err}")
 			free = 0
 		if int(free) < 200:
-			AddPopupWithCallback(
-				self.BackupComplete,
-				_("The backup location does not have enough free space.") + "\n" + (_("%s only has %s MB free.") % (self.BackupDevice, str(free))),
-				MessageBox.TYPE_INFO,
-				10,
-				"RamCheckFailedNotification"
-			)
+			self.startError = _("The backup location does not have enough free space.") + "\n" + (_("%s only has %s MB free.") % (self.BackupDevice, str(free)))
 		else:
 			self.MemCheck()
+
+	def checkRam(self):
+		if self.startError:  # ends the job, the job manager shows the message
+			raise Exception(self.startError)
+		return self.RamChecked
 
 	def MemCheck(self):
 		memfree = 0
@@ -1140,13 +1121,7 @@ class ImageBackup(Screen):
 				self.MemCheck2()
 			else:
 				print("[ImageManager] Sorry, not enough free RAM found, and no physical devices that supports SWAP attached")
-				AddPopupWithCallback(
-					self.BackupComplete,
-					_("Sorry, not enough free RAM found, and no physical devices that supports SWAP attached. Can't create SWAP file on network or fat32 file-systems, unable to make backup."),
-					MessageBox.TYPE_INFO,
-					10,
-					"RamCheckFailedNotification"
-				)
+				self.startError = _("Sorry, not enough free RAM found, and no physical devices that supports SWAP attached. Can't create SWAP file on network or fat32 file-systems, unable to make backup.")
 		else:
 			print("[ImageManager] Stage1: Found Enough RAM")
 			self.RamChecked = True
@@ -1158,13 +1133,25 @@ class ImageBackup(Screen):
 	def MemCheck3(self, result, retval, extra_args=None):
 		if retval == 0:
 			self.ConsoleB.ePopen(f"mkswap {self.swapdevice}{config.imagemanager.folderprefix.value}-{MACHINEBUILD}-{IMAGETYPE}-swapfile_backup", self.MemCheck4)
+		else:
+			self.startError = _("Creating the swap file failed.")
 
 	def MemCheck4(self, result, retval, extra_args=None):
 		if retval == 0:
 			self.ConsoleB.ePopen(f"swapon {self.swapdevice}{config.imagemanager.folderprefix.value}-{MACHINEBUILD}-{IMAGETYPE}-swapfile_backup", self.MemCheck5)
+		else:
+			self.startError = _("Creating the swap file failed.")
 
 	def MemCheck5(self, result, retval, extra_args=None):
-		self.SwapCreated = True
+		if retval == 0:
+			self.SwapCreated = True
+		else:
+			self.startError = _("Creating the swap file failed.")
+
+	def checkSwap(self):
+		if self.startError:  # ends the job, the job manager shows the message
+			raise Exception(self.startError)
+		return self.SwapCreated
 
 	def doBackup1(self):
 		print("[ImageManager] Stage1: Creating tmp folders.", self.BackupDirectory)
@@ -1580,13 +1567,6 @@ class ImageBackup(Screen):
 						remove(self.BackupDirectory + fil)
 		except Exception as err:
 			print("[ImageManager] BackupComplete: error while pruning", err)
-		if autoImageManagerTimer is None:
-			return
-		if config.imagemanager.schedule.value:
-			atLeast = 60
-			autoImageManagerTimer.backupupdate(atLeast)
-		else:
-			autoImageManagerTimer.backupstop()
 
 
 class ImageManagerDownload(Screen):
