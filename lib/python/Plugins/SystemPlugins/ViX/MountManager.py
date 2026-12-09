@@ -1,4 +1,5 @@
 import errno
+import subprocess
 from os import mkdir, path, rename, statvfs, system
 import re
 
@@ -138,7 +139,6 @@ def buildPartitionInfo(partition, partitionList, panel):
 # Use blkid to get the info we need....
 #
 				if _format == 'fuseblk':
-					import subprocess
 					res = subprocess.run(['blkid', '-sTYPE', '-ovalue', parts[0]], capture_output=True)
 					if res.returncode == 0:
 						_format = res.stdout.decode().strip()
@@ -190,6 +190,8 @@ def buildPartitionInfo(partition, partitionList, panel):
 			Gmedia.append(("/media/mmc", "/media/mmc"))
 		if mediamount.startswith("/") and (mediamount, mediamount) not in Gmedia:
 			Gmedia.append((mediamount, mediamount))
+		elif mediamount == _("None"):  # not mounted: shown as None, so it only counts as changed when a mount point is chosen
+			Gmedia.insert(0, (mediamount, mediamount))
 		item = NoSave(ConfigSelection(default="/media/%s" % partition, choices=Gmedia))
 		item.value = mediamount.strip()
 		text = name + " " + description + " /dev/" + partition
@@ -232,8 +234,8 @@ class VIXDevicesPanel(Screen):
 		self.setTitle(_("Mount manager"))
 		self["key_red"] = Label("")
 		self["key_green"] = Label(_("Setup mounts"))
-		self["key_yellow"] = Label(_("Un-mount"))
-		self["key_blue"] = Label(_("Mount"))
+		self["key_yellow"] = Label("")
+		self["key_blue"] = Label("")
 		self["lab1"] = Label(_("Please wait while scanning for devices..."))
 		self.partitionList = []
 		self["list"] = List(self.partitionList)
@@ -252,13 +254,13 @@ class VIXDevicesPanel(Screen):
 		self.setTimer()
 
 	def selectionChanged(self):
-		# print("[MountManager][selectionChanged] self.partitionList=%s" % self.partitionList)
-		if len(self.partitionList) == 0:
-			return
 		sel = self["list"].getCurrent()  # partitionInfo = (name, description, png, partition, mediamount)
-		# print("[MountManager][selectionChanged] sel1=%s sel2=%s" % (sel[0], sel[1]))
-		self["key_red"].setText(_("Use as HDD") if sel[4] != "/media/hdd" else "")
-		self["key_yellow"].setText(_("Un-mount") if sel[4].startswith("/") else "")
+		if not sel:
+			for key in ("key_red", "key_yellow", "key_blue"):
+				self[key].setText("")
+			return
+		self["key_red"].setText(_("Use as HDD") if sel[4] not in ("/media/hdd", "/") else "")
+		self["key_yellow"].setText(_("Un-mount") if sel[4].startswith("/") and sel[4] != "/" else "")
 		self["key_blue"].setText("" if sel[4].startswith("/") else _("Mount"))
 
 	def setTimer(self, result=None, retval=None, extra_args=None):
@@ -271,6 +273,7 @@ class VIXDevicesPanel(Screen):
 		getProcPartitions(self.partitionList, True)
 		self["list"].list = self.partitionList
 		self["lab1"].hide()
+		self.selectionChanged()  # the selection may not move when the list is replaced
 
 	def setupMounts(self):
 		self.session.openWithCallback(self.setTimer, DeviceMountSetup)  # print("[MountManager][setupMounts")
@@ -278,15 +281,15 @@ class VIXDevicesPanel(Screen):
 	def unmount(self):
 		sel = self["list"].getCurrent()
 		# print("[MountManager][unmount] sel1=%s sel2=%s" % (sel[0], sel[1]))
-		if sel and sel[4].startswith("/"):
+		if sel and sel[4].startswith("/") and sel[4] != "/":
 			mountp = sel[4]
 			device = "/dev/" + sel[3]
-			exitStatus = system("umount '%s'" % unescapeMount(mountp))
+			exitStatus = subprocess.run(["umount", unescapeMount(mountp)]).returncode
 			if exitStatus == 0:
-				self.session.open(MessageBox, _("Partition: %s  Mount: %s unmounted successfully; if all partitions now unmounted you can remove device.") % (device, mountp), MessageBox.TYPE_INFO)
+				self.session.open(MessageBox, _("Partition: %s  Mount: %s unmounted successfully; if all partitions now unmounted you can remove device.") % (device, unescapeMount(mountp)), MessageBox.TYPE_INFO)
 				self.setTimer()
 			else:
-				self.session.open(MessageBox, _("Cannot unmount partition '%s'.  Make sure this partition is not in use.  (SWAP, record/timeshift, etc.)") % mountp, MessageBox.TYPE_INFO)
+				self.session.open(MessageBox, _("Cannot unmount partition '%s'.  Make sure this partition is not in use.  (SWAP, record/timeshift, etc.)") % unescapeMount(mountp), MessageBox.TYPE_INFO)
 
 	def mount(self):
 		sel = self["list"].getCurrent()
@@ -301,7 +304,7 @@ class VIXDevicesPanel(Screen):
 	def saveMounts(self):
 		sel = self["list"].getCurrent()
 		# print("[MountManager][saveMounts] selection=%s" % sel)
-		if sel:
+		if sel and sel[4] != "/":
 			device = "/dev/" + sel[3]
 			if sel[4] != "/media/hdd":
 				self.Console.ePopen("/sbin/blkid | grep '^%s:'" % device, self.addFstab, [device])
@@ -315,6 +318,9 @@ class VIXDevicesPanel(Screen):
 			uuid = re.search(r'\bUUID="([^"]+)"', result)
 			if not uuid:
 				self.session.open(MessageBox, _("Cannot read the UUID of '%s'.") % self.device, MessageBox.TYPE_ERROR, timeout=10)
+				return
+			if re.search(r'\bTYPE="swap"', result):
+				self.session.open(MessageBox, _("'%s' is a swap partition and cannot be used as HDD.") % self.device, MessageBox.TYPE_ERROR, timeout=10)
 				return
 			self.device_uuid = "UUID=" + uuid.group(1)
 			# print("[MountManager1][addFstab1]: device = %s, mountp=%s, UUID=%s" %(self.device, self.mountp, self.device_uuid))
@@ -380,6 +386,7 @@ class DeviceMountSetup(ConfigListScreen, Screen):
 		if not self.changed:
 			self.close()
 			return
+		self.written = False
 		self.updateBox = self.session.openWithCallback(self.delay, MessageBox, _("Updating mount locations..."), type=MessageBox.TYPE_INFO, enable_input=False)
 		self.updateBox.setTitle(_("Please wait."))
 		self.nextMount()
@@ -391,7 +398,10 @@ class DeviceMountSetup(ConfigListScreen, Screen):
 		else:
 			self.updateBox.close()
 
-	def delay(self, val):
+	def delay(self, *args):
+		if not self.written:  # e.g. only swap or unformatted partitions
+			self.close()
+			return
 		message = _("The changes need a system restart to take effect.\nRestart your %s %s now?") % (DISPLAYBRAND, MACHINENAME)
 		ybox = self.session.openWithCallback(self.restartBox, MessageBox, message, MessageBox.TYPE_YESNO)
 		ybox.setTitle(_("Restart %s %s.") % (DISPLAYBRAND, MACHINENAME))
@@ -422,6 +432,7 @@ class DeviceMountSetup(ConfigListScreen, Screen):
 				with open("/etc/fstab", "a") as fd:
 					line = self.device_uuid + "\t" + self.mountp + "\t" + self.device_type + "\tdefaults\t0 0\n"
 					fd.write(line)
+				self.written = True
 		self.nextMount()
 
 	def restartBox(self, answer):
