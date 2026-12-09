@@ -386,9 +386,8 @@ class NameserverSetup(Setup):
 		Setup.__init__(self, session, yellow_button=yellow_button, blue_button=blue_button)  # skinName: the class name, then "Setup"
 		self.setTitle(_("Nameserver Settings"))
 
-	def createConfig(self):
-		self.nameservers = iNetwork.getNameserverList()
-		self.nameserverEntries = [NoSave(ConfigIP(default=nameserver)) for nameserver in self.nameservers]
+	def createConfig(self):  # the nameservers are only changed in iNetwork when saved
+		self.nameserverEntries = [NoSave(ConfigIP(default=nameserver)) for nameserver in iNetwork.getNameserverList()]
 
 	def createSetup(self):
 		self["config"].list = [getConfigListEntry(_("Nameserver %d") % (i + 1), x) for i, x in enumerate(self.nameserverEntries)]  # noqa: E226
@@ -404,23 +403,16 @@ class NameserverSetup(Setup):
 		self.keySave()
 
 	def keyCancel(self):
-		iNetwork.clearNameservers()
-		print("[NameserverSetup] backup-list:%s" % self.backupNameserverList)
-		for nameserver in self.backupNameserverList:
-			iNetwork.addNameserver(nameserver)
 		self.close()
 
 	def add(self):
-		iNetwork.addNameserver([0, 0, 0, 0])
-		self.createConfig()
+		self.nameserverEntries.append(NoSave(ConfigIP(default=[0, 0, 0, 0])))
 		self.createSetup()
 
 	def remove(self):
-		print("[NameserverSetup] currentIndex:%s" % self["config"].getCurrentIndex())
 		index = self["config"].getCurrentIndex()
-		if index < len(self.nameservers):
-			iNetwork.removeNameserver(self.nameservers[index])
-			self.createConfig()
+		if index < len(self.nameserverEntries):
+			del self.nameserverEntries[index]
 			self.createSetup()
 
 
@@ -598,7 +590,7 @@ class AdapterSetup(ConfigListScreen, HelpableScreen, Screen):
 
 		self.activateInterfaceEntry = NoSave(ConfigYesNo(default=iNetwork.getAdapterAttribute(self.iface, "up") or False))
 		self.dhcpConfigEntry = NoSave(ConfigYesNo(default=iNetwork.getAdapterAttribute(self.iface, "dhcp") or False))
-		self.ipConfigEntry = NoSave(ConfigIP(default=iNetwork.getAdapterAttribute(self.iface, "ip")) or [0, 0, 0, 0])
+		self.ipConfigEntry = NoSave(ConfigIP(default=iNetwork.getAdapterAttribute(self.iface, "ip") or [0, 0, 0, 0]))
 		self.netmaskConfigEntry = NoSave(ConfigIP(default=iNetwork.getAdapterAttribute(self.iface, "netmask") or [255, 0, 0, 0]))
 		if iNetwork.getAdapterAttribute(self.iface, "gateway"):
 			self.dhcpdefault = True
@@ -903,7 +895,7 @@ class AdapterSetupConfiguration(Screen, HelpableScreen):
 		if self["menulist"].getCurrent()[1] == "dns":
 			self.session.open(NameserverSetup)
 		if self["menulist"].getCurrent()[1] == "mac":
-			self.session.open(NetworkMacSetup)
+			self.session.open(NetworkMacSetup, self.iface)
 		if self["menulist"].getCurrent()[1] == "scanwlan":
 			if wirelessLan and self.queryWirelessDevice(self.iface):
 				self.session.openWithCallback(self.WlanScanClosed, WlanScan, self.iface)
@@ -1162,8 +1154,10 @@ class NetworkAdapterTest(Screen, HelpableScreen):
 		self["updown_actions"].setEnabled(False)
 		self["infoshortcuts"].setEnabled(False)
 		self.onClose.append(self.delTimer)
+		self.onClose.append(self.endTestRun)
 		self.onLayoutFinish.append(self.layoutFinished)
 		self.steptimer = False
+		self.testRun = 0  # counts the test runs, so that the result of a stopped run is ignored
 		self.nextstep = 0
 		self.activebutton = 0
 		self.nextStepTimer = eTimer()
@@ -1185,6 +1179,9 @@ class NetworkAdapterTest(Screen, HelpableScreen):
 	def delTimer(self):
 		del self.steptimer
 		del self.nextStepTimer
+
+	def endTestRun(self):
+		self.testRun += 1
 
 	def nextStepTimerFire(self):
 		self.nextStepTimer.stop()
@@ -1305,14 +1302,16 @@ class NetworkAdapterTest(Screen, HelpableScreen):
 	def doStep5(self):
 		self["IPtext"].setForegroundColorNum(1)
 		self["IP"].setText(_("Please wait..."))
-		iNetwork.checkNetworkState(self.NetworkStatedataAvail)
+		testRun = self.testRun
+		iNetwork.checkNetworkState(lambda data: testRun == self.testRun and self.NetworkStatedataAvail(data))
 
 	def doStep6(self):
 		self.steptimer = False
 		self.nextStepTimer.stop()
 		self["DNStext"].setForegroundColorNum(1)
 		self["DNS"].setText(_("Please wait..."))
-		iNetwork.checkDNSLookup(self.DNSLookupdataAvail)
+		testRun = self.testRun
+		iNetwork.checkDNSLookup(lambda data: testRun == self.testRun and self.DNSLookupdataAvail(data))
 
 	def KeyGreen(self):
 		self["shortcutsgreen"].setEnabled(False)
@@ -1346,6 +1345,9 @@ class NetworkAdapterTest(Screen, HelpableScreen):
 		self.nextStepTimer.start(1000)
 
 	def KeyOK(self):
+		if self.activebutton == 6:  # Edit Settings
+			self.session.open(AdapterSetup, self.iface)
+			return
 		self["infoshortcuts"].setEnabled(True)
 		self["shortcuts"].setEnabled(False)
 		if self.activebutton == 1:  # Adapter Check
@@ -1373,10 +1375,9 @@ class NetworkAdapterTest(Screen, HelpableScreen):
 			self["InfoTextBorder"].show()
 			self["InfoText"].show()
 			self["key_red"].setText(_("Back"))
-		if self.activebutton == 6:  # Edit Settings
-			self.session.open(AdapterSetup, self.iface)
 
 	def KeyYellow(self):
+		self.endTestRun()
 		self.nextstep = 0
 		self["shortcutsgreen_restart"].setEnabled(True)
 		self["shortcutsgreen"].setEnabled(False)
