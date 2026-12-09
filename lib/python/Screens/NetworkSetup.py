@@ -2146,7 +2146,6 @@ class NetworkuShareSetup(ConfFileSetup):
 						return [x for x in line.strip()[11:].split(", ") if x]
 		return []
 
-
 	def writeSpecial(self, line):
 		return "USHARE_DIR=" + ", ".join(self.mediafolders) if line.startswith("USHARE_DIR=") else None
 
