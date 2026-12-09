@@ -590,9 +590,13 @@ class VIXImageManager(Screen):
 	def restoreInfoboxClosed(self):
 		self.restore_infobox = None
 
-	def closeRestoreInfobox(self, *args):  # it may already have closed itself on its timeout, and closing it twice is fatal
+	def closeRestoreInfobox(self, callback=None):  # it may already have closed itself on its timeout, and closing it twice is fatal
 		if self.restore_infobox:
+			# The session runs the callback once Image Manager is back on top: a dialog opened straight after close() raises "Modal open are allowed only from a screen which is modal".
+			self.restore_infobox.callback = (lambda *args: callback()) if callback else None
 			self.restore_infobox.close()
+		elif callback:
+			callback()
 
 	def keyRestore4(self, result, retval, extra_args=None):
 		if retval == 0:
@@ -600,9 +604,11 @@ class VIXImageManager(Screen):
 				self.restore_infobox["text"].setText(_("Flash image unzip successful."))
 			self.keyRestore6()
 		else:
-			self.session.openWithCallback(self.closeRestoreInfobox, MessageBox, _("Unzip error (also sent to any debug log):\n%s") % result, MessageBox.TYPE_INFO, timeout=20)
 			print("[ImageManager] unzip failed:\n", result)
-			self.close()
+			self.closeRestoreInfobox(lambda: self.session.openWithCallback(self.closeAfterError, MessageBox, _("Unzip error (also sent to any debug log):\n%s") % result, MessageBox.TYPE_INFO, timeout=20))  # Image Manager must be on top again before it can close
+
+	def closeAfterError(self, *args):
+		self.close()
 
 	def keyRestore6(self):
 		MAINDEST = "%s/%s" % (self.TEMPDESTROOT, SystemInfo["imagedir"])
@@ -648,7 +654,9 @@ class VIXImageManager(Screen):
 		if fbInstance:
 			fbInstance.unlock()
 		print("[ImageManager] ofgwrite retval :", retval)
-		self.closeRestoreInfobox()
+		self.closeRestoreInfobox(lambda: self.ofgwriteResult2(result, retval))
+
+	def ofgwriteResult2(self, result, retval):
 		if retval == 0:
 			if SystemInfo["HasHiSi"] and not SystemInfo["HasNewMultiboot"] and SystemInfo["HasRootSubdir"] is False and self.HasSDmmc is False:  # sf8008 receiver 1 eMMC parition, No SD card
 				self.session.open(TryQuitMainloop, 2)
