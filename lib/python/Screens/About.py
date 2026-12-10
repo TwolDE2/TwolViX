@@ -3,7 +3,11 @@ from platform import libc_ver
 from re import search, sub
 from requests import get
 from sys import version_info, version as pyversion
-from enigma import eTimer, getDesktop, getEnigmaLastCommitDate, getEnigmaLastCommitHash, getEGLVersionString, getGLESVersionString, eDVBCSAEngine
+from enigma import eTimer, getDesktop, getEnigmaLastCommitDate, getEnigmaLastCommitHash, getEGLVersionString, getGLESVersionString
+try:
+	from enigma import eDVBCSAEngine  # soft-CSA (libdvbcsa) builds only, dmxcsa builds don't have it
+except ImportError:
+	eDVBCSAEngine = None
 from Components.About import getBoxUptime, getCPUArch, getEnigmaUptime, getIfConfig, getIfTransferredData
 from Components.ActionMap import ActionMap
 from Components.Button import Button
@@ -79,6 +83,19 @@ def getGStreamerVersionString():
 		return gst[1].split("+")[0].split("-")[0].replace("\n", "")
 	except:
 		return _("unknown")
+
+
+def getSoftwareDescrambler():
+	# dmxcsa builds descramble in the dmxcsa kernel module, soft-CSA builds use libdvbcsa through eDVBCSAEngine
+	if fileReadLine("/sys/module/dmxcsa/initstate") == "live":
+		dmxcsaVersion = fileReadLine("/sys/module/dmxcsa/version").title().replace("-", " ")
+		return f"DmxCSA {dmxcsaVersion}" if dmxcsaVersion else _("No -check dmxcsa installation and Oscam status")
+	if eDVBCSAEngine is not None:
+		if eDVBCSAEngine.isAvailable():
+			return "libdvbcsa %s" % eDVBCSAEngine.getLibraryVersion()
+		if eDVBCSAEngine.isDisabled():
+			return _("libdvbcsa disabled")
+	return ""
 
 
 def getGlibcVersion():
@@ -208,6 +225,10 @@ class About(AboutBase):
 			"blue": self.showAboutReleaseNotes,
 			"menu": self.setup,
 		})
+		self["okActions"] = ActionMap(["OkCancelActions"],
+		{
+			"ok": self.showSoftwareVersions,  # TextBox maps OK to close; this map has higher priority
+		}, prio=0)
 
 	def populate(self):
 		Brands = {"meson": "MESON", "bcm": "Broadcom", "hisi": "Hisilicon"}
@@ -238,20 +259,8 @@ class About(AboutBase):
 		if SystemInfo["imagetype"] != "release":
 			imageSubBuild = ".%s" % SystemInfo["imagedevbuild"]
 		AboutText += _("Image:\t%s.%s%s (%s)\n") % (SystemInfo["imageversion"], SystemInfo["imagebuild"], imageSubBuild, SystemInfo["imagetype"].title())
-
-		egl = " / ".join([x for x in (eglStr(), glesStr()) if x])
-		if egl:
-			AboutText += _("EGL/GLES:\t%s\n") % egl
-
 		AboutText += _("Installed:\t%s\n") % getFlashDateString()
 
-		VuPlustxt = _("Vu+ Multiboot") + " - " if SystemInfo["HasKexecMultiboot"] else ""
-		if fileHas("/proc/cmdline", "rootsubdir=linuxrootfs0"):
-			AboutText += _("Boot Device: \tRecovery Slot\n")
-		else:
-			bootDevice = BoxInfo.getItem("mtdbootfs") if not SystemInfo["canMultiBoot"] else SystemInfo["BootDevice"]
-			if bootDevice:
-				AboutText += _("Boot Device:\t%s%s\n") % (VuPlustxt, bootDevice)
 		if SystemInfo["canMultiBoot"] and SystemInfo["MultiBootSlot"] in SystemInfo["canMultiBoot"]:  # the running slot can be unknown
 			slot = SystemInfo["MultiBootSlot"]
 			slotType = {"eMMC": _("eMMC"), "SDCARD": _("SDCARD"), "USB": _("USB"), "SATA": _("SATA")}.get(SystemInfo["canMultiBoot"][slot]["slotType"].replace(" ", ""), SystemInfo["canMultiBoot"][slot]["slotType"].replace(" ", ""))
@@ -264,8 +273,13 @@ class About(AboutBase):
 			if self.dualboot:
 				AboutText += _("ET8500 Multiboot: Installed\n")
 
-		skinWidth = getDesktop(0).size().width()
-		skinHeight = getDesktop(0).size().height()
+		VuPlustxt = _("Vu+ Multiboot") + " - " if SystemInfo["HasKexecMultiboot"] else ""
+		if fileHas("/proc/cmdline", "rootsubdir=linuxrootfs0"):
+			AboutText += _("Boot Device: \tRecovery Slot\n")
+		else:
+			bootDevice = BoxInfo.getItem("mtdbootfs") if not SystemInfo["canMultiBoot"] else SystemInfo["BootDevice"]
+			if bootDevice:
+				AboutText += _("Boot Device:\t%s%s\n") % (VuPlustxt, bootDevice)
 
 		AboutText += _("Drivers:\t%s\n") % driversDate()
 		AboutText += _("Kernel:\t%s\n") % KERNEL
@@ -276,16 +290,24 @@ class About(AboutBase):
 				if match:
 					hwVersion = match.group(0)
 				AboutText += _("Hardware Version:\t%s\n") % hwVersion
+		descrambler = getSoftwareDescrambler()
+		if descrambler:
+			AboutText += _("Software descrambling:\t%s\n") % descrambler
+
+		egl = " / ".join([x for x in (eglStr(), glesStr()) if x])
+		if egl:
+			AboutText += _("EGL/GLES:\t%s\n") % egl
+
+		AboutText += "\n" + self.addColor(_("Software versions")) + "\t" + _("press OK") + "\n"
+		self["AboutScrollLabel"].setText(AboutText)
+
+	def getSoftwareVersionsText(self):
+		AboutText = ""
 		AboutText += _("Samba:\t%s\n") % getVersionFromOpkg("samba")
 		AboutText += _("GStreamer:\t%s\n") % getGStreamerVersionString().replace("GStreamer ", "")
 		AboutText += _("GCC version:\t%s\n") % getGccVersion()
 		AboutText += _("Glibc version:\t%s\n") % getGlibcVersion()
 		AboutText += _("FFmpeg version:\t%s\n") % getVersionFromOpkg("ffmpeg")
-		if eDVBCSAEngine.isAvailable():
-			AboutText += _("Libdvbcsa version:\t%s\n") % (eDVBCSAEngine.getLibraryVersion())
-		if fileReadLine("/sys/module/dmxcsa/initstate") == "live":
-			dmxcsaVersion = fileReadLine("/sys/module/dmxcsa/version").title().replace("-", " ")
-			AboutText += _("Software descrambling:\t%s\n") % (f"DmxCSA {dmxcsaVersion}" if dmxcsaVersion else _("No -check dmxcsa installation and Oscam status"))
 		AboutText += _("OpenSSL version:\t%s\n") % getVersionFromOpkg("openssl")
 		if BoxInfo.getItem("rust"):
 			AboutText += _("Rust version:\t%s\n") % str(BoxInfo.getItem("rust"))
@@ -304,16 +326,16 @@ class About(AboutBase):
 		e2uptime = getEnigmaUptime()
 		if e2uptime:
 			AboutText += _("Enigma2 uptime:\t%s\n") % e2uptime
+		skinWidth = getDesktop(0).size().width()
+		skinHeight = getDesktop(0).size().height()
 		AboutText += _("Skin:\t%s") % config.skin.primary_skin.value[0:-9] + _("  (%s x %s)") % (skinWidth, skinHeight) + "\n"
-
 		fp_version = getFPVersion()
-		if fp_version is None:
-			fp_version = ""
-		elif fp_version != 0:
-			fp_version = _("FP version:\t%s") % fp_version
-			AboutText += fp_version + "\n"
+		if fp_version:  # None or 0 means no front processor version
+			AboutText += _("FP version:\t%s") % fp_version + "\n"
+		return AboutText
 
-		self["AboutScrollLabel"].setText(AboutText)
+	def showSoftwareVersions(self):
+		self.session.open(AboutSoftwareVersions, self.getSoftwareVersionsText())
 
 	def dualBoot(self):
 		rootfs2 = False
@@ -342,6 +364,13 @@ class About(AboutBase):
 	def setup(self):
 		from Screens.Setup import Setup
 		self.session.openWithCallback(self.populate, Setup, "about")
+
+
+class AboutSoftwareVersions(AboutBase):
+	def __init__(self, session, text):
+		AboutBase.__init__(self, session, labels=True)
+		self.setTitle(_("Software versions"))
+		self["AboutScrollLabel"].setText(text)
 
 
 class AboutBoxInfo(AboutBase):
