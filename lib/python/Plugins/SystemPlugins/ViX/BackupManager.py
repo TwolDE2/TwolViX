@@ -84,6 +84,15 @@ def BackupManagerautostart(reason, session=None, **kwargs):
 
 
 BackupTime = 0
+RESTORELISTS = ("/tmp/ExtraInstalledPlugins", "/tmp/3rdPartyPlugins", "/tmp/3rdPartyPluginsLocation")  # written by a backup into the archive, read back by a restore
+
+
+def removeRestoreLists(files=RESTORELISTS):
+	for file in files:
+		try:
+			remove(file)
+		except OSError:
+			pass
 
 
 class DownloadScreen(Screen):
@@ -147,7 +156,6 @@ class VIXBackupManager(Screen):
 		self["optionalActions"].setEnabled(False)
 
 		self.BackupRunning = False
-		self.restoreOutcome = None
 		self.BackupDirectory = " "
 		self.backupFiles = None  # the files in the backup folder when the list was built
 		self.onChangedEntry = []
@@ -217,14 +225,6 @@ class VIXBackupManager(Screen):
 
 	def JobViewCB(self, in_background):
 		Components.Task.job_manager.in_background = in_background
-		msg = None
-		if self.restoreOutcome == "nothing":
-			msg = _("Settings restore was cancelled and there are no plugins to restore.")
-		elif self.restoreOutcome == "failed":
-			msg = _("Settings restore failed.")
-		self.restoreOutcome = None
-		if msg:
-			self.session.open(MessageBox, msg, MessageBox.TYPE_INFO, timeout=15)
 
 	def populate_List(self):
 		self["optionalActions"].setEnabled(False)
@@ -234,10 +234,10 @@ class VIXBackupManager(Screen):
 		if not config.backupmanager.backuplocation.choices.choices:  # the location is always one of the choices, unless there are none
 			self["lab1"].setText(_("Device: Press 'Menu' to select a storage device - none available"))
 		else:
-			s = statvfs(config.backupmanager.backuplocation.value)
-			self["lab1"].setText(_("Device: ") + path.normpath(config.backupmanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select a backup to restore:"))
 			self.BackupDirectory = path.join(config.backupmanager.backuplocation.value, "backup", "")
 			try:
+				s = statvfs(config.backupmanager.backuplocation.value)  # raises if the location has gone, e.g. a dead network mount
+				self["lab1"].setText(_("Device: ") + path.normpath(config.backupmanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select a backup to restore:"))
 				if not path.exists(self.BackupDirectory):
 					mkdir(self.BackupDirectory, 0o755)
 				mtimes = []
@@ -332,10 +332,7 @@ class VIXBackupManager(Screen):
 		self.sel = self["list"].getCurrent()
 		if not self.BackupRunning:
 			if self.sel:
-				if path.exists("/tmp/ExtraInstalledPlugins"):
-					remove("/tmp/ExtraInstalledPlugins")
-				if path.exists("/tmp/backupkernelversion"):
-					remove("/tmp/backupkernelversion")
+				removeRestoreLists()  # files left by an earlier backup or restore must not be taken for this backup's
 				message = _("Are you sure you want to restore this backup:\n ") + self.sel
 				ybox = self.session.openWithCallback(self.doRestore, MessageBox, message, MessageBox.TYPE_YESNO)
 				ybox.setTitle(_("Restore Confirmation"))
@@ -354,7 +351,6 @@ class VIXBackupManager(Screen):
 			self.didPluginsRestore = False
 			self.feedscheck = False
 			self.feeds = " "
-			self.RestoreRunning = True
 			message = _("Do you want to restore your enigma2 settings ?")
 			ybox = self.session.openWithCallback(self.restoreSettings, MessageBox, message, MessageBox.TYPE_YESNO)
 			ybox.setTitle(_("Restore Settings Confirmation"))
@@ -363,7 +359,7 @@ class VIXBackupManager(Screen):
 		print(f"[BackupManager][restoreSettings] Restore settings? Answer:{answer}")
 		if answer:
 			self["lab1"].setText(_("Restoring enigma2 settings") + "...")
-			self.ConsoleB.ePopen("tar -xzvf " + self.BackupDirectory + self.sel + " -C /", self.restoreSettingsComplete)
+			self.ConsoleB.ePopen(["tar", "tar", "-xzvf", self.BackupDirectory + self.sel, "-C", "/"], self.restoreSettingsComplete)
 		else:
 			self.checkPlugins()
 
@@ -395,7 +391,7 @@ class VIXBackupManager(Screen):
 		if answer:
 			print("[BackupManager][checkPluginsRestore] plugin restore chosen")
 			self["lab1"].setText(_("Checking for restorable plugins") + "...")
-			self.ConsoleB.ePopen("tar -xzvf " + self.BackupDirectory + self.sel + " -C / tmp/ExtraInstalledPlugins tmp/backupkernelversion tmp/backupimageversion  tmp/3rdPartyPlugins", self.pluginsRestore)
+			self.ConsoleB.ePopen(["tar", "tar", "-xzvf", self.BackupDirectory + self.sel, "-C", "/", "tmp/ExtraInstalledPlugins", "tmp/3rdPartyPlugins", "tmp/3rdPartyPluginsLocation"], self.pluginsRestore)  # tar complains about members the backup lacks but still extracts the others
 		else:
 			print("[BackupManager][checkPluginsRestore] plugin restore skipped by user")
 			self.finaliseRestore()
@@ -419,11 +415,10 @@ class VIXBackupManager(Screen):
 		elif result.find("bad address") != -1:  # probably DNS lookup failed
 			self.feeds = "BAD"
 			print("[BackupManager][feedsCheck] no network connection, plugin restore not possible")
-			message = _("Your %s %s is not connected to the Internet. Please check your network settings and try again.") % (DISPLAYBRAND, MACHINENAME),
+			message = _("Your %s %s is not connected to the Internet. Please check your network settings and try again.") % (DISPLAYBRAND, MACHINENAME)
 		elif result.find("Collected errors") != -1:  # none of the above errors. What condition requires this to loop? Maybe double key press.
 			self.feeds = "Collected errors"
-			self.session.open(MessageBox, _("A background update check is in progress, please try again."), MessageBox.TYPE_INFO, timeout=5)
-			self.finaliseRestore()
+			message = _("A background update check is in progress, please try again.")
 		print(f"[BackupManager][feedsCheck] Check result:{self.feeds}")
 		if self.feeds != "OK":
 			self.feedscheck = False
@@ -440,6 +435,7 @@ class VIXBackupManager(Screen):
 	def feedsCheckComplete2(self, result, retval, extra_args):
 		self.pluginslist = []
 		self.pluginslist2 = []
+		missing = []
 		opkg_installed_packages = {p.split()[0] for line in result.split("\n") if (p := line.strip())}
 		if path.exists("/tmp/ExtraInstalledPlugins"):  # user installed packages from feeds in image
 			with open("/tmp/ExtraInstalledPlugins", "r") as fd:
@@ -479,9 +475,9 @@ class VIXBackupManager(Screen):
 							self.pluginslist.remove(ipk)  # local version takes priority
 					else:
 						print("[BackupManager][feedsCheckComplete2] user plugin %s not found" % ipk)
-						message = _("user plugin %s not found" % ipk)
-						ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, message, MessageBox.TYPE_INFO, timeout=2)
-						ybox.setTitle(_("Restore Plugins result"))
+						missing.append(ipk)
+		if missing:  # only report: finaliseRestore here would reboot in the middle of the installs below
+			self.session.open(MessageBox, _("These user plugins were not found and will not be restored:\n%s") % "\n".join(missing), MessageBox.TYPE_INFO, timeout=10)
 		self.plugin_count = len(self.pluginslist) + len(self.pluginslist2)
 		if self.plugin_count:
 			self.pluginDownloadTimer.start(1, 1)  # open "fake" plugin download screen to give the user something to look at
@@ -525,16 +521,16 @@ class VIXBackupManager(Screen):
 		self.downloadScreen = None  # de-reference screen
 		self["lab1"].setText("")
 		print(f"[BackupManager][finaliseRestore] self.didSettingsRestore:{self.didSettingsRestore} self.doPluginsRestore:{self.doPluginsRestore}")
+		removeRestoreLists()
 		if self.didSettingsRestore:
-			self.ConsoleB.ePopen("tar -xzvf " + self.BackupDirectory + self.sel + " -C /" + " etc/enigma2/settings")
-			print("[BackupManager] Restoring Stage 6: restored settings file again")
-			self.ConsoleB.ePopen("killall -9 enigma2 && init 6")
+			print("[BackupManager] Restoring Stage 6: restoring settings file again and rebooting")
+			self.ConsoleB.ePopen(["/bin/sh", "/bin/sh", "-c", "tar -xzf \"$0\" -C / etc/enigma2/settings; killall -9 enigma2; init 6", self.BackupDirectory + self.sel])  # one command, so the settings file is written before enigma2 is killed
 		elif self.doPluginsRestore and self.didPluginsRestore:
 			print("[BackupManager][finaliseRestore] Restoring Plugins Completed restarting")
 			quitMainloop(3)
-		else:
-			self["lab1"].setText(_("[BackupManager] plugins restore not completed- check debug log"))
-			self.restoreOutcome = "failed"
+		else:  # nothing restored that needs a restart
+			self.populate_List()
+			self.activityTimer.start(10)  # doRestore stopped it and no restart follows
 
 
 class BackupSelection(Screen):
@@ -969,13 +965,13 @@ class BackupFiles(Screen):
 		print("[BackupManager] Listing ExtraInstalledPlugins completed. Plugins found:", (plugins_out or "None"))
 
 	def Stage3(self):
+		removeRestoreLists(RESTORELISTS[1:])  # a list from an earlier run must not go into this backup (Stage2 has just written ExtraInstalledPlugins)
 		if (xtraplugindir := config.backupmanager.xtraplugindir.value) and path.exists(xtraplugindir):
 			ipks = [file.strip().split("_")[0] for file in listdir(xtraplugindir) if file.endswith(".ipk")]
 			with open("/tmp/3rdPartyPlugins", "w") as output:
 				output.write("\n".join(ipks))
 			with open("/tmp/3rdPartyPluginsLocation", "w") as output:
 				output.write(xtraplugindir)
-				output.close()
 		self.Stage3Completed = True
 
 	tar_flist = "/tmp/_backup-files.list"  # Filename for backup list
@@ -1038,7 +1034,7 @@ class BackupFiles(Screen):
 		if retval == 0:
 			chmod(self.Backupfile, 0o644)
 			print("[BackupManager] Complete.")
-			remove("/tmp/ExtraInstalledPlugins")
+			removeRestoreLists()
 			self.backupSucceeded = True
 			self.Stage4Completed = True
 		else:  # truncated or damaged, e.g. the device is full
@@ -1049,6 +1045,7 @@ class BackupFiles(Screen):
 			self.backupFailed(extra_args[0])
 
 	def backupFailed(self, result):
+		removeRestoreLists()
 		self.session.openWithCallback(self.BackupComplete, MessageBox, _("Backup failed - e. g. wrong backup destination or no space left on backup device."), MessageBox.TYPE_INFO, timeout=10)
 		print("[BackupManager] Result.", result)
 		print("{BackupManager] Backup failed - e. g. wrong backup destination or no space left on backup device")
