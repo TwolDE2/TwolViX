@@ -298,7 +298,16 @@ class About(AboutBase):
 		if egl:
 			AboutText += _("EGL/GLES:\t%s\n") % egl
 
-		AboutText += "\n" + self.addColor(_("Software versions")) + "\t" + _("press OK") + "\n"
+		AboutText += _("Last E2 update:\t%s (%s)\n") % (getLastCommitHash(), getLastCommitDate())
+		AboutText += _("E2 (re)starts:\t%s\n") % config.misc.startCounter.value
+		uptime = getBoxUptime()
+		if uptime:
+			AboutText += _("Uptime:\t%s\n") % uptime
+		e2uptime = getEnigmaUptime()
+		if e2uptime:
+			AboutText += _("Enigma2 uptime:\t%s\n") % e2uptime
+
+		AboutText += "\n" + self.addColor(_("Software versions")) + "     " + _("press OK") + "\n"
 		self["AboutScrollLabel"].setText(AboutText)
 
 	def getSoftwareVersionsText(self):
@@ -318,14 +327,6 @@ class About(AboutBase):
 		else:
 			AboutText += _("4097 iptv player:\tDefault player\n")
 		AboutText += _("Python:\t%s.%s.%s\n") % (version_info.major, version_info.minor, version_info.micro)
-		AboutText += _("Last E2 update:\t%s (%s)\n") % (getLastCommitHash(), getLastCommitDate())
-		AboutText += _("E2 (re)starts:\t%s\n") % config.misc.startCounter.value
-		uptime = getBoxUptime()
-		if uptime:
-			AboutText += _("Uptime:\t%s\n") % uptime
-		e2uptime = getEnigmaUptime()
-		if e2uptime:
-			AboutText += _("Enigma2 uptime:\t%s\n") % e2uptime
 		skinWidth = getDesktop(0).size().width()
 		skinHeight = getDesktop(0).size().height()
 		AboutText += _("Skin:\t%s") % config.skin.primary_skin.value[0:-9] + _("  (%s x %s)") % (skinWidth, skinHeight) + "\n"
@@ -370,7 +371,7 @@ class AboutSoftwareVersions(AboutBase):
 	def __init__(self, session, text):
 		AboutBase.__init__(self, session, labels=True)
 		self.setTitle(_("Software versions"))
-		self["AboutScrollLabel"].setText(text)
+		self["AboutScrollLabel"].setText(text + "\n" + self.addColor(_("press OK to return")) + "\n")  # TextBox maps OK to close
 
 
 class AboutBoxInfo(AboutBase):
