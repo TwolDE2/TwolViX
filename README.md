@@ -129,10 +129,6 @@ For detailed contributing guidelines including testing procedures and AI policy,
 12 - Clone oe-alliance git
 
     git clone https://github.com/oe-alliance/build-enviroment.git -b 6.0
-<<<<<<< HEAD
-=======
-
->>>>>>> 0e177170cf ([README/CONTRIBUTING] update)
 ----------
 13 - Switch to folder build-enviroment
 
