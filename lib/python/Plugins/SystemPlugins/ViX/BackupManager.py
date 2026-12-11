@@ -20,6 +20,7 @@ from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 from Screens.Setup import Setup
 from Screens.TextBox import TextBox
+from Tools.BoundFunction import boundFunction
 
 from . import getMountChoices, getMountDefault
 
@@ -93,6 +94,127 @@ def removeRestoreLists(files=RESTORELISTS):
 			remove(file)
 		except OSError:
 			pass
+
+
+class PluginInstaller:
+	def __init__(self, packages, callback):
+		self.packages = packages
+		self.callback = callback
+		self.index = 0
+		self.process = None
+		self.console = Console(binary=True)
+		self.timer = eTimer()
+
+	def start(self):
+		self.installNextPackage()
+
+	def installNextPackage(self):
+		cmd = ["opkg", "opkg", "install", self.packages[self.index]]
+		print(f"[BackupManager] Console command:{cmd} index:{self.index}")
+		self.startInstallTimer()
+		self.process = self.console.ePopen(cmd, self.packageInstalled, extra_args=[self.index])
+
+	def startInstallTimer(self):
+		self.timer.stop()
+		del self.timer.callback[:]
+		self.timer.callback.append(boundFunction(self.installTimedOut, self.index))
+		self.timer.start(300000, True)  # 5 mins, if no activity in that time something is wrong, so abort
+
+	def packageInstalled(self, result, retval, extra_args):
+		if extra_args[0] != self.index:
+			return  # avoid race possibility
+		self.timer.stop()
+		if result:
+			print("[BackupManager] opkg install result:\n", result.decode(errors="ignore"))
+		self.continuePackageInstall()
+
+	def continuePackageInstall(self):
+		self.process = None
+		self.index += 1
+		if self.index < len(self.packages):
+			self.installNextPackage()
+		else:
+			print("[BackupManager] Plugin restore finished")
+			self.callback()
+
+	def installTimedOut(self, index):
+		if index != self.index:
+			print("[BackupManager] ignoring stale timeout", index, self.index)
+			return  # avoid race possibility
+
+		self.timer.stop()
+		del self.timer.callback[:]
+
+		# kill the running opkg process
+		if self.process and self.process.container:
+			self.process.container.kill()
+		print("[BackupManager] timed out restoring", self.packages[index])
+
+		self.timer.callback.append(self.continuePackageInstall)
+		self.timer.start(30000, True)  # 30 secs for the process to exit
+
+
+def feedsStatus(result):  # result is the output of "opkg update"
+	if "wget returned 4" in result:  # probably no network adaptor connected
+		return "NONETWORK"
+	if "wget returned 8" in result:  # the server returned an error
+		return "NOCONNECT"
+	if "bad address" in result:  # probably DNS lookup failed
+		return "BAD"
+	if any(error in result for error in ("wget returned 1", "wget returned 255", "404 Not Found")):  # page not found or generic wget error
+		return "DOWN"
+	if "Collected errors" in result:  # background update check already in progress
+		return "BUSY"
+	return "OK"
+
+
+def opkgPackages(result):  # package names from the output of "opkg list" or "opkg list-installed"
+	return {p.split()[0] for line in result.split("\n") if (p := line.strip())}
+
+
+def pluginsToRestore(available, installed):
+	# returns the plugins listed in the extracted backup that are not installed: (packages from the feeds, ipk files from the extra plugins folder)
+	pluginslist = []
+	pluginslist2 = []
+	if path.exists("/tmp/ExtraInstalledPlugins"):
+		with open("/tmp/ExtraInstalledPlugins", "r") as fd:
+			pluginslist = [p for line in fd.readlines() if (p := line.strip()) and p in available and p not in installed]
+
+	if path.exists("/tmp/3rdPartyPlugins"):
+		thirdpartyPluginsLocation = ""
+		if config.backupmanager.xtraplugindir.value and path.exists(config.backupmanager.xtraplugindir.value):
+			thirdpartyPluginsLocation = config.backupmanager.xtraplugindir.value
+			print("[BackupManager] thirdpartyPluginsLocation from config", "'%s'" % thirdpartyPluginsLocation)
+		if not thirdpartyPluginsLocation and path.exists("/tmp/3rdPartyPluginsLocation"):
+			with open("/tmp/3rdPartyPluginsLocation", "r") as fd:
+				thirdpartyPluginsLocation = fd.readline().strip()
+				print("[BackupManager] thirdpartyPluginsLocation from file", "'%s'" % thirdpartyPluginsLocation)
+		with open("/tmp/3rdPartyPlugins", "r") as fd:
+			tmppluginslist2 = [package.split("_")[0] for line in fd.readlines() if (package := line.strip())]  # ".split("_")[0]" should be redundant if the input is correct
+		relative_path = len(x := thirdpartyPluginsLocation.split("/", 3)) > 3 and x[3] or None  # expects thirdpartyPluginsLocation to be in the format /media/mountpoint/relative_path... (XtraPluginsSelection.saveSelection() now enforces this)
+		# Just in case the mount point has changed?
+		devmounts = relative_path and ["/media/%s/%s" % (media, relative_path) for media in listdir("/media/") if media not in ("autofs", "net") and path.isdir(path.join("/media/", media)) and path.exists("/media/%s/%s" % (media, relative_path))]
+		print("[BackupManager] search dir = %s" % str(devmounts))
+		for ipk in tmppluginslist2:
+			available_ipks = []
+			if ipk not in installed:
+				if path.exists(thirdpartyPluginsLocation):
+					available_ipks = sorted([y for y in listdir(thirdpartyPluginsLocation) if y.startswith(ipk)], reverse=True)  # sort for most recent by name if multiple versions
+				elif devmounts:
+					for x in devmounts:
+						try:  # Why is this try/except needed? What exception is it protecting against?
+							available_ipks = sorted([y for y in listdir(x) if y.startswith(ipk)], reverse=True)  # sort for most recent by name if multiple versions
+							print("[BackupManager] 3rdPartyPlugin found", x, available_ipks)
+							thirdpartyPluginsLocation = x
+							break
+						except Exception as e:
+							print("[BackupManager] exception trying to access 3rdPartyPlugin location:", x, "\n", e)
+							continue
+				if available_ipks:
+					pluginslist2.append(path.join(thirdpartyPluginsLocation, available_ipks[0]))
+					if ipk in pluginslist:
+						pluginslist.remove(ipk)  # local version takes priority
+	return pluginslist, pluginslist2
 
 
 class DownloadScreen(Screen):
@@ -205,6 +327,8 @@ class VIXBackupManager(Screen):
 		self.activityTimer.startLongTimer(5)
 		if self.backupFilesChanged():
 			self.populate_List()
+		elif self.backupFiles is not None:  # the free space changes without the list of files changing, e.g. while a backup is written
+			self.showDevice()
 
 	def backupFilesChanged(self):  # files added or removed, e.g. by a finished backup or by FTP
 		if self.BackupDirectory == " ":  # no backup location yet
@@ -234,10 +358,9 @@ class VIXBackupManager(Screen):
 		if not config.backupmanager.backuplocation.choices.choices:  # the location is always one of the choices, unless there are none
 			self["lab1"].setText(_("Device: Press 'Menu' to select a storage device - none available"))
 		else:
+			self.showDevice()
 			self.BackupDirectory = path.join(config.backupmanager.backuplocation.value, "backup", "")
 			try:
-				s = statvfs(config.backupmanager.backuplocation.value)  # raises if the location has gone, e.g. a dead network mount
-				self["lab1"].setText(_("Device: ") + path.normpath(config.backupmanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select a backup to restore:"))
 				if not path.exists(self.BackupDirectory):
 					mkdir(self.BackupDirectory, 0o755)
 				mtimes = []
@@ -262,6 +385,15 @@ class VIXBackupManager(Screen):
 				self["lab1"].setText(
 					_("Device: ") + path.normpath(config.backupmanager.backuplocation.value) + "\n" +
 					_("Unable to read from the backup device. Please check that it is accessible and contains valid backups."))
+
+	def showDevice(self):
+		try:
+			s = statvfs(config.backupmanager.backuplocation.value)
+		except OSError as err:  # e.g. a dead network mount or a pulled USB device
+			print("[BackupManager] showDevice:", err)
+			self["lab1"].setText(_("Device: ") + path.normpath(config.backupmanager.backuplocation.value) + "\n" + _("Unable to read from the backup device. Please check that it is accessible and contains valid backups."))
+			return
+		self["lab1"].setText(_("Device: ") + path.normpath(config.backupmanager.backuplocation.value) + " - " + _("Free space:") + " " + bytesToHumanReadable(s.f_bsize * s.f_bavail) + "\n" + _("Select a backup to restore:"))
 
 	def createSetup(self):
 		self.session.openWithCallback(self.setupDone, VIXBackupManagerMenu, 'vixbackupmanager', 'SystemPlugins/ViX')
@@ -330,16 +462,15 @@ class VIXBackupManager(Screen):
 
 	def keyRestore(self):
 		self.sel = self["list"].getCurrent()
-		if not self.BackupRunning:
-			if self.sel:
-				removeRestoreLists()  # files left by an earlier backup or restore must not be taken for this backup's
-				message = _("Are you sure you want to restore this backup:\n ") + self.sel
-				ybox = self.session.openWithCallback(self.doRestore, MessageBox, message, MessageBox.TYPE_YESNO)
-				ybox.setTitle(_("Restore Confirmation"))
-			else:
-				self.session.open(MessageBox, _("There is no backup to restore."), MessageBox.TYPE_INFO, timeout=5)
+		if self.BackupRunning:
+			self.session.open(MessageBox, _("Backup in progress,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=10)
+		elif Components.Task.job_manager.getPendingJobs():  # e.g. an image backup, which the restore reboot would cut short
+			self.session.open(MessageBox, _("Another job is running,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=10)
+		elif self.sel:
+			removeRestoreLists()  # files left by an earlier backup or restore must not be taken for this backup's
+			self.session.openWithCallback(self.doRestore, MessageBox, _("Are you sure you want to restore this backup:\n ") + self.sel, MessageBox.TYPE_YESNO, title=_("Restore Confirmation"))
 		else:
-			self.session.open(MessageBox, _("Backup in progress,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=5)
+			self.session.open(MessageBox, _("There is no backup to restore."), MessageBox.TYPE_INFO, timeout=10)
 
 	def doRestore(self, answer):
 		if answer is True:
@@ -349,7 +480,6 @@ class VIXBackupManager(Screen):
 			self.didSettingsRestore = False
 			self.doPluginsRestore = False
 			self.didPluginsRestore = False
-			self.feedscheck = False
 			self.feeds = " "
 			message = _("Do you want to restore your enigma2 settings ?")
 			ybox = self.session.openWithCallback(self.restoreSettings, MessageBox, message, MessageBox.TYPE_YESNO)
@@ -405,81 +535,34 @@ class VIXBackupManager(Screen):
 
 	def feedsCheck(self, result, retval, extra_args):
 		print(f"[BackupManager][feedsCheck] Check Feeds Result:{result}")
-		self.feeds = "OK"
-		message = _("Feeds are OK, proceeding to restore plugins.")
-		if result.find("wget returned 4") != -1:  # probably no network adaptor connected
-			self.feeds = "NONETWORK"
-			print("[BackupManager][feedsCheck] No network connection, plugin restore not possible")
-			message = _("Your %s %s is not connected to a network. Please check your network settings and try again.") % (DISPLAYBRAND, MACHINENAME)
-		elif result.find("wget returned 8") != -1 or result.find("wget returned 1") != -1 or result.find("wget returned 255") != -1 or result.find("404 Not Found") != -1:  # Server issued an error response, or there was a wget generic error code.
-			self.feeds = "DOWN"
-			print("[BackupManager][feedsCheck] Feeds are down, plugin restore not possible")
-			message = _("Sorry the feeds are down for maintenance. Please try again later.")
-		elif result.find("bad address") != -1:  # probably DNS lookup failed
-			self.feeds = "BAD"
-			print("[BackupManager][feedsCheck] no network connection, plugin restore not possible")
-			message = _("Your %s %s is not connected to the Internet. Please check your network settings and try again.") % (DISPLAYBRAND, MACHINENAME)
-		elif result.find("Collected errors") != -1:  # none of the above errors. What condition requires this to loop? Maybe double key press.
-			self.feeds = "Collected errors"
-			message = _("A background update check is in progress, please try again.")
+		self.feeds = feedsStatus(result)
 		print(f"[BackupManager][feedsCheck] Check result:{self.feeds}")
-		if self.feeds != "OK":
-			self.feedscheck = False
-			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, message, MessageBox.TYPE_INFO, timeout=5)
-			ybox.setTitle(_("Restore Plugins Confirmation"))
-		else:
-			self.feedscheck = True
+		if self.feeds == "OK":
 			self.Console.ePopen("opkg list", self.feedsCheckComplete)
+		else:
+			messages = {
+				"NONETWORK": _("Your %s %s is not connected to a network. Please check your network settings and try again.") % (DISPLAYBRAND, MACHINENAME),
+				"NOCONNECT": _("Your %s %s could not connect to the plugin feeds at this time. Please try using the Backup manager to restore plugins later.") % (DISPLAYBRAND, MACHINENAME),
+				"BAD": _("Your %s %s is not connected to the Internet. Please check your network settings and try again.") % (DISPLAYBRAND, MACHINENAME),
+				"DOWN": _("Sorry the feeds are down for maintenance. Please try again later."),
+				"BUSY": _("A background update check is in progress, please try again."),
+			}
+			self.session.openWithCallback(self.finaliseRestore, MessageBox, messages[self.feeds], MessageBox.TYPE_INFO, timeout=5, title=_("Restore Plugins Confirmation"))
 
 	def feedsCheckComplete(self, result, retval, extra_args):
-		self.opkg_available_packages = {p.split()[0] for line in result.split("\n") if (p := line.strip())}  # list of all packages available from the feeds
+		self.opkg_available_packages = opkgPackages(result)  # list of all packages available from the feeds
 		self.Console.ePopen("opkg list-installed", self.feedsCheckComplete2)
 
 	def feedsCheckComplete2(self, result, retval, extra_args):
-		self.pluginslist = []
-		self.pluginslist2 = []
+		installed = opkgPackages(result)
+		self.pluginslist, self.pluginslist2 = pluginsToRestore(self.opkg_available_packages, installed)
 		missing = []
-		opkg_installed_packages = {p.split()[0] for line in result.split("\n") if (p := line.strip())}
-		if path.exists("/tmp/ExtraInstalledPlugins"):  # user installed packages from feeds in image
-			with open("/tmp/ExtraInstalledPlugins", "r") as fd:
-				self.pluginslist = [p for line in fd.readlines() if (p := line.strip()) and p in self.opkg_available_packages and p not in opkg_installed_packages]  # list of user installed packages in image and in feeds
-		if path.exists("/tmp/3rdPartyPlugins"):
-			thirdpartyPluginsLocation = ""
-			if (xtraplugindir := config.backupmanager.xtraplugindir.value) and path.exists(xtraplugindir):
-				thirdpartyPluginsLocation = xtraplugindir
-				print("[BackupManager] Restoring Stage 3: thirdpartyPluginsLocation from config", "'%s'" % thirdpartyPluginsLocation)
-			if not thirdpartyPluginsLocation and path.exists("/tmp/3rdPartyPluginsLocation"):
-				with open("/tmp/3rdPartyPluginsLocation", "r") as fd:
-					thirdpartyPluginsLocation = fd.readline().strip()
-					print("[BackupManager] Restoring Stage 3: thirdpartyPluginsLocation from file", "'%s'" % thirdpartyPluginsLocation)
+		if path.exists("/tmp/3rdPartyPlugins"):  # user plugins whose ipk was not found in the extra plugins folder
+			found = [path.basename(ipk) for ipk in self.pluginslist2]
 			with open("/tmp/3rdPartyPlugins", "r") as fd:
-				tmppluginslist2 = [package.split("_")[0] for line in fd.readlines() if (package := line.strip())]  # ".split("_")[0]" should be redundant if the input is correct
-			relative_path = len(x := thirdpartyPluginsLocation.split("/", 3)) > 3 and x[3] or None  # expects thirdpartyPluginsLocation to be in the format /media/something/myFolder
-			devmounts = relative_path and ["/media/%s/%s" % (media, relative_path) for media in listdir("/media/") if media not in ("autofs", "net") and path.isdir(path.join("/media/", media)) and path.exists("/media/%s/%s" % (media, relative_path))]
-			print("[BackupManager] search dir = %s" % str(devmounts))
-			for ipk in tmppluginslist2:
-				available = []
-				if ipk not in opkg_installed_packages:
-					if path.exists(thirdpartyPluginsLocation):
-						available = sorted([y for y in listdir(thirdpartyPluginsLocation) if y.startswith(ipk)], reverse=True)  # sort for most recent by name if multiple versions
-					elif devmounts:
-						for x in devmounts:
-							try:  # Why is this try/except needed? What exception is it protecting against?
-								available = sorted([y for y in listdir(x) if y.startswith(ipk)], reverse=True)  # sort for most recent by name if multiple versions
-								print("[BackupManager] Restoring Stage 3: 3rdPartyPlugin found", x, available)
-								thirdpartyPluginsLocation = x
-								break
-							except Exception as e:
-								print("[BackupManager] Restoring Stage 3: exception trying to access 3rdPartyPlugin location:", x, "\n", e)
-								continue
-					if available:
-						self.pluginslist2.append(path.join(thirdpartyPluginsLocation, available[0]))
-						if ipk in self.pluginslist:
-							self.pluginslist.remove(ipk)  # local version takes priority
-					else:
-						print("[BackupManager][feedsCheckComplete2] user plugin %s not found" % ipk)
-						missing.append(ipk)
+				missing = [ipk for line in fd.readlines() if (ipk := line.strip().split("_")[0]) and ipk not in installed and ipk not in self.pluginslist and not any(name.startswith(ipk) for name in found)]
 		if missing:  # only report: finaliseRestore here would reboot in the middle of the installs below
+			print("[BackupManager][feedsCheckComplete2] user plugins not found:", missing)
 			self.session.open(MessageBox, _("These user plugins were not found and will not be restored:\n%s") % "\n".join(missing), MessageBox.TYPE_INFO, timeout=10)
 		self.plugin_count = len(self.pluginslist) + len(self.pluginslist2)
 		if self.plugin_count:
@@ -491,33 +574,17 @@ class VIXBackupManager(Screen):
 			self.IPKRestore()
 		else:
 			print("[BackupManager][feedsCheckComplete] No Plugins to restore")
-			self.feedscheck = True
 			message = _("No plugins to restore")
 			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, message, MessageBox.TYPE_INFO, timeout=2)
 			ybox.setTitle(_("Restore Plugins result"))
 
-	def IPKRestore(self,):
-		if self.doPluginsRestore:
-			self.index = 0
-			self.pluginslistcombined = self.pluginslist + self.pluginslist2
-			self.installNextPackage()
-		else:
-			self.finalRestore()
+	def IPKRestore(self):
+		self.pluginInstaller = PluginInstaller(self.pluginslist + self.pluginslist2, self.pluginsRestored)
+		self.pluginInstaller.start()
 
-	def installNextPackage(self):
-		cmd = "opkg install " + self.pluginslistcombined[self.index]
-		print("[BackupManager] Console command: '%s'" % cmd)
-		self.ConsoleB.ePopen(cmd, self.pluginComplete)
-
-	def pluginComplete(self, result, retval, extra_args):
-		if result:
-			print("[BackupManager][pluginComplete] opkg install result:\n", result.decode(errors="ignore"))
-		self.index += 1
-		if self.index < len(self.pluginslistcombined):
-			self.installNextPackage()
-		else:
-			self.didPluginsRestore = True
-			self.finaliseRestore()
+	def pluginsRestored(self):
+		self.didPluginsRestore = True
+		self.finaliseRestore()
 
 	def finaliseRestore(self, *args, **kwargs):
 		self.downloadScreen and self.downloadScreen.close()
