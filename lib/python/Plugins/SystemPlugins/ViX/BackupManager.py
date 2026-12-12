@@ -460,20 +460,28 @@ class VIXBackupManager(Screen):
 				self.showJobView(job)
 				break
 
+	def jobRunning(self):  # True after telling the user, when a job is running: the restore reboot would cut it short
+		jobs = Components.Task.job_manager.getPendingJobs()
+		if not jobs:
+			return False
+		if any(job.name.startswith(_("Backup manager")) for job in jobs):
+			self.session.open(MessageBox, _("Backup in progress,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=10)
+		else:
+			self.session.open(MessageBox, _("Another job is running,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=10)
+		return True
+
 	def keyRestore(self):
 		self.sel = self["list"].getCurrent()
-		if self.BackupRunning:
-			self.session.open(MessageBox, _("Backup in progress,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=10)
-		elif Components.Task.job_manager.getPendingJobs():  # e.g. an image backup, which the restore reboot would cut short
-			self.session.open(MessageBox, _("Another job is running,\nPlease wait for it to finish, before trying again."), MessageBox.TYPE_INFO, timeout=10)
-		elif self.sel:
+		if self.jobRunning():
+			return
+		if self.sel:
 			removeRestoreLists()  # files left by an earlier backup or restore must not be taken for this backup's
 			self.session.openWithCallback(self.doRestore, MessageBox, _("Are you sure you want to restore this backup:\n ") + self.sel, MessageBox.TYPE_YESNO, title=_("Restore Confirmation"))
 		else:
 			self.session.open(MessageBox, _("There is no backup to restore."), MessageBox.TYPE_INFO, timeout=10)
 
 	def doRestore(self, answer):
-		if answer is True:
+		if answer is True and not self.jobRunning():  # a job, e.g. a scheduled backup, may have started while the question was open
 			self.activityTimer.stop()  # stop re-populating the list and updating labels
 			self.pluginslist = []
 			self.pluginslist2 = []
