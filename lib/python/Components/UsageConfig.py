@@ -1281,7 +1281,7 @@ def InitUsageConfig():
 			fileWriteLine("/sys/module/dmxcsa/parameters/delay", str(configElement.value))
 
 	def setSoftCSABufferTime(configElement):
-		if exists("/sys/module/dmxcsa/parameters/prebuffer"):
+		if path.exists("/sys/module/dmxcsa/parameters/prebuffer"):
 			fileWriteLine("/sys/module/dmxcsa/parameters/prebuffer", str(configElement.value), source=MODULE_NAME)
 
 	config.misc.softcsa = ConfigSubsection()
