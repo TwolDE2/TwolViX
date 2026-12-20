@@ -942,7 +942,7 @@ class ChannelSelectionEPG(InfoBarButtonSetup, HelpableScreen):
 			elif timer.eit == eventidnext and ":".join(timer.service_ref.ref.toString().split(":")[:11]) == refstr:
 				menu2 = _("Change next timer")
 		menu = [(menu1, "CALLFUNC", self.ChoiceBoxCB, self.doRecordCurrentTimer), (menu2, "CALLFUNC", self.ChoiceBoxCB, self.doRecordNextTimer)]
-		self.ChoiceBoxDialog = self.session.instantiateDialog(ChoiceBox, list=menu, keys=["red", "green"], skin_name="RecordTimerQuestion")
+		self.ChoiceBoxDialog = self.session.instantiateDialog(ChoiceBox, title=_("Add a record timer"), list=menu, keys=['red', 'green'], skin_name="RecordTimerQuestion")
 		selx, sely = self.servicelist.getSelectionPosition()
 		self.ChoiceBoxDialog.instance.move(ePoint(selx - self.ChoiceBoxDialog.instance.size().width(), self.instance.position().y() + sely))
 		self.showChoiceBoxDialog()
@@ -2166,10 +2166,9 @@ class ChannelSelectionBase(Screen, HelpableScreen):
 				info = service.info()
 				if info:
 					provider = info.getInfoString(iServiceInformation.sProvider)
-					if self.session.nav.getCurrentlyPlayingServiceOrGroup():
-						op = int(self.session.nav.getCurrentlyPlayingServiceOrGroup().toString().split(':')[6][:-4] or "0", 16)
-						refstr = '1:7:0:0:0:0:0:0:0:0:(provider == \"%s\") && (satellitePosition == %s) && %s ORDER BY name:%s' % (provider, op, self.service_types[self.service_types.rfind(':') + 1:], provider)
-						self.servicelist.setCurrent(eServiceReference(refstr))
+					op = int(self.session.nav.getCurrentlyPlayingServiceOrGroup().toString().split(':')[6][:-4] or "0", 16)
+					refstr = '1:7:0:0:0:0:0:0:0:0:(provider == \"%s\") && (satellitePosition == %s) && %s ORDER BY name:%s' % (provider, op, self.service_types[self.service_types.rfind(':') + 1:], provider)
+					self.servicelist.setCurrent(eServiceReference(refstr))
 		elif not self.isBasePathEqual(self.bouquet_root) or self.bouquet_mark_edit == EDIT_ALTERNATIVES:
 			playingref = self.session.nav.getCurrentlyPlayingServiceOrGroup()
 			if playingref:
