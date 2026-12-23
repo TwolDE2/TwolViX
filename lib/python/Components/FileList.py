@@ -65,6 +65,7 @@ EXTENSIONS = {
 	".ts": "movie",
 	".vob": "movie",
 	".webm": "movie",
+	"webp": "picture",
 	".wmv": "movie",
 	".wtv": "movie",
 	# DVD image file types.
