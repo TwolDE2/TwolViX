@@ -3,7 +3,7 @@ from hashlib import md5
 from os import listdir, access, R_OK
 from os.path import exists, isfile, join as pathjoin
 from re import split
-from enigma import Misc_Options, eDVBCIInterfaces, eDVBResourceManager, getEnigmaLastCommitHash, getOARev, eglOsdRectSupported
+from enigma import Misc_Options, eDVBCIInterfaces, eDVBResourceManager, getEnigmaLastCommitHash, getOARev, eglOsdRectSupported, ext3ServiceAvailable
 
 from Components.RcModel import rc_model
 from Tools.Directories import fileCheck, fileExists, fileHas, isPluginInstalled, pathExists, resolveFilename, SCOPE_LIBDIR, SCOPE_SKIN, fileReadLine, fileReadLines
@@ -198,6 +198,7 @@ SystemInfo["oea-branch"] = OEA
 SystemInfo["e2-sha"] = getEnigmaLastCommitHash()[:7]
 SystemInfo["oea-sha"] = getOARev()[:7]
 SystemInfo["FCCactive"] = False
+SystemInfo["Ext3Service"] = ext3ServiceAvailable()  # the built in 5002 (ffmpeg) service: the player process and its module are installed
 # The remote names used in the code below are the names used by oe-mirrors/branding-module,
 # so we must compare against rc_model.getRcFolder() which is also part of branding-module.
 # Remote names at oe-alliance/remotes are different in some cases so we must stick to
