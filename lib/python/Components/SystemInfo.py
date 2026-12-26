@@ -3,7 +3,7 @@ from hashlib import md5
 from os import listdir, access, R_OK
 from os.path import exists, isfile, join as pathjoin
 from re import split
-from enigma import Misc_Options, eDVBCIInterfaces, eDVBResourceManager, getEnigmaLastCommitHash, getOARev, eglOsdRectSupported, ext3ServiceAvailable
+from enigma import Misc_Options, eDVBCIInterfaces, eDVBResourceManager, getEnigmaLastCommitHash, getOARev, eglOsdRectSupported, ext3ServiceAvailable, ext3TakeOverServiceMP3
 
 from Components.RcModel import rc_model
 from Tools.Directories import fileCheck, fileExists, fileHas, isPluginInstalled, pathExists, resolveFilename, SCOPE_LIBDIR, SCOPE_SKIN, fileReadLine, fileReadLines
@@ -186,6 +186,12 @@ def hasInitCam():
 	return bool([f for f in listdir("/etc/init.d") if f.startswith("softcam.") and f != "softcam.None"])
 
 
+# the built in 5002 (ffmpeg) service: the player process and its module are installed
+SystemInfo["Ext3Service"] = ext3ServiceAvailable()
+# HiSilicon: 4097 is played and recorded by the built in 5002 player (servicehisilicon is being removed)
+SystemInfo["FFPlayerFor4097"] = SOC_BRAND == "hisi" and SystemInfo["Ext3Service"]
+if SystemInfo["FFPlayerFor4097"]:
+	ext3TakeOverServiceMP3()
 SystemInfo["HasSoftCSA"] = exists("/sys/module/dmxcsa")
 SystemInfo["ArchIsARM"] = ARCHITECTURE.startswith(("arm", "cortex"))
 SystemInfo["ArchIsARM64"] = "64" in ARCHITECTURE
