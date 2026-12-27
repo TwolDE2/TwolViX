@@ -186,8 +186,7 @@ def hasInitCam():
 	return bool([f for f in listdir("/etc/init.d") if f.startswith("softcam.") and f != "softcam.None"])
 
 
-# the built in 5002 (ffmpeg) service: the player process and its module are installed
-SystemInfo["Ext3Service"] = ext3ServiceAvailable()
+SystemInfo["Ext3Service"] = bool(ext3ServiceAvailable())  # the built in 5002 (ffmpeg) service: the player process and its module are installed
 # HiSilicon: 4097 is played and recorded by the built in 5002 player (servicehisilicon is being removed)
 SystemInfo["FFPlayerFor4097"] = SOC_BRAND == "hisi" and SystemInfo["Ext3Service"]
 if SystemInfo["FFPlayerFor4097"]:
@@ -204,7 +203,6 @@ SystemInfo["oea-branch"] = OEA
 SystemInfo["e2-sha"] = getEnigmaLastCommitHash()[:7]
 SystemInfo["oea-sha"] = getOARev()[:7]
 SystemInfo["FCCactive"] = False
-SystemInfo["Ext3Service"] = ext3ServiceAvailable()  # the built in 5002 (ffmpeg) service: the player process and its module are installed
 # The remote names used in the code below are the names used by oe-mirrors/branding-module,
 # so we must compare against rc_model.getRcFolder() which is also part of branding-module.
 # Remote names at oe-alliance/remotes are different in some cases so we must stick to
