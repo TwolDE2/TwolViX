@@ -96,6 +96,7 @@ def removeRestoreLists(files=RESTORELISTS):
 
 
 class PluginInstaller:
+	# installs the packages with one opkg command and calls callback(notRestored) with the requested packages that are still not installed
 	def __init__(self, packages, callback):
 		self.packages = packages
 		self.callback = callback
@@ -105,7 +106,9 @@ class PluginInstaller:
 		self.timer = eTimer()
 
 	def start(self):
-		cmd = ["opkg", "opkg", "--continue-on-error", "install"] + self.packages
+		# --continue-on-error (opkg r15 from oe-alliance-core): a package that can't be installed is skipped and the others are still installed
+		# opkg reports the skipped packages on stderr, which Console does not read, so it is merged into the output for the log
+		cmd = ["/bin/sh", "/bin/sh", "-c", 'exec opkg --continue-on-error install "$@" 2>&1', "opkg"] + self.packages
 		print(f"[BackupManager] Console command:{cmd}")
 		self.lastProgress = self.getProgress()
 		self.timer.callback.append(self.checkProgress)
@@ -139,8 +142,17 @@ class PluginInstaller:
 		self.timer.stop()
 		del self.timer.callback[:]
 		self.process = None
+		self.console.ePopen(["opkg", "opkg", "list-installed"], self.checkInstalled)
+
+	def checkInstalled(self, result, retval, extra_args):
+		# check the result rather than parse the opkg messages: opkg does not report every failure with "Skipping"
+		installed = opkgPackages(result.decode(errors="ignore"))
+		requested = [path.basename(p).split("_")[0] if p.endswith(".ipk") else p for p in self.packages]  # ipk files from the extra plugins folder are name_version_arch.ipk
+		notRestored = [p for p in requested if p not in installed]
+		if notRestored:
+			print("[BackupManager] plugins not restored:", notRestored)
 		print("[BackupManager] Plugin restore finished")
-		self.callback()
+		self.callback(notRestored)
 
 
 def feedsStatus(result):  # result is the output of "opkg update"
@@ -579,9 +591,15 @@ class VIXBackupManager(Screen):
 		self.pluginInstaller = PluginInstaller(self.pluginslist + self.pluginslist2, self.pluginsRestored)
 		self.pluginInstaller.start()
 
-	def pluginsRestored(self):
+	def pluginsRestored(self, notRestored):
 		self.didPluginsRestore = True
-		self.finaliseRestore()
+		if notRestored:
+			self.downloadScreen and self.downloadScreen.close()
+			self.downloadScreen = None  # de-reference screen
+			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, _("These plugins could not be restored:\n%s") % "\n".join(notRestored), MessageBox.TYPE_INFO, timeout=30)
+			ybox.setTitle(_("Restore Plugins result"))
+		else:
+			self.finaliseRestore()
 
 	def finaliseRestore(self, *args, **kwargs):
 		self.downloadScreen and self.downloadScreen.close()
