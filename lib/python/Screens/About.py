@@ -296,6 +296,13 @@ class About(AboutBase):
 
 	def getSoftwareVersionsText(self):
 		AboutText = ""
+		AboutText += _("Python:\t%s.%s.%s\n") % (version_info.major, version_info.minor, version_info.micro)
+		Active = "active" if SystemInfo["Ext3Service"] else "not active"
+		AboutText += _("Exte3 player:\t%s\n") % Active
+		if isPluginInstalled("ServiceApp") and config.plugins.serviceapp.servicemp3.replace.value:
+			AboutText += _("4097 iptv player:\t%s\n") % config.plugins.serviceapp.servicemp3.player.value
+		else:
+			AboutText += _("4097 iptv player:\t%s\n") % ("FFPlayer" if SystemInfo["FFPlayerFor4097"] else _("Default player"))		
 		AboutText += _("Samba:\t%s\n") % getVersionFromOpkg("samba")
 		AboutText += _("GStreamer:\t%s\n") % getGStreamerVersionString().replace("GStreamer ", "")
 		AboutText += _("GCC version:\t%s\n") % getGccVersion()
@@ -306,11 +313,6 @@ class About(AboutBase):
 			AboutText += _("Rust version:\t%s\n") % str(BoxInfo.getItem("rust"))
 		if BoxInfo.getItem("upx"):
 			AboutText += _("UPX version:\t%s\n") % str(BoxInfo.getItem("upx"))
-		if isPluginInstalled("ServiceApp") and config.plugins.serviceapp.servicemp3.replace.value:
-			AboutText += _("4097 iptv player:\t%s\n") % config.plugins.serviceapp.servicemp3.player.value
-		else:
-			AboutText += _("4097 iptv player:\t%s\n") % ("FFPlayer" if SystemInfo["FFPlayerFor4097"] else _("Default player"))
-		AboutText += _("Python:\t%s.%s.%s\n") % (version_info.major, version_info.minor, version_info.micro)
 		skinWidth = getDesktop(0).size().width()
 		skinHeight = getDesktop(0).size().height()
 		AboutText += _("Skin:\t%s") % config.skin.primary_skin.value[0:-9] + _("  (%s x %s)") % (skinWidth, skinHeight) + "\n"
