@@ -302,7 +302,7 @@ class About(AboutBase):
 		if isPluginInstalled("ServiceApp") and config.plugins.serviceapp.servicemp3.replace.value:
 			AboutText += _("4097 iptv player:\t%s\n") % config.plugins.serviceapp.servicemp3.player.value
 		else:
-			AboutText += _("4097 iptv player:\t%s\n") % ("FFPlayer" if SystemInfo["FFPlayerFor4097"] else _("Default player"))		
+			AboutText += _("4097 iptv player:\t%s\n") % ("FFPlayer" if SystemInfo["FFPlayerFor4097"] else _("Default player"))
 		AboutText += _("Samba:\t%s\n") % getVersionFromOpkg("samba")
 		AboutText += _("GStreamer:\t%s\n") % getGStreamerVersionString().replace("GStreamer ", "")
 		AboutText += _("GCC version:\t%s\n") % getGccVersion()
