@@ -95,6 +95,16 @@ def removeRestoreLists(files=RESTORELISTS):
 			pass
 
 
+def notRestoredMessage(notAvailable, notRestored):
+	# the report shown after a plugins restore: "" when every plugin was restored
+	message = []
+	if notAvailable:
+		message.append(_("These plugins are not on the feeds or in the extra plugins folder:\n%s") % "\n".join(notAvailable))
+	if notRestored:
+		message.append(_("These plugins failed to install:\n%s") % "\n".join(notRestored))
+	return "\n\n".join(message)
+
+
 class PluginInstaller:
 	# installs the packages with one opkg command and calls callback(notRestored) with the requested packages that are still not installed
 	def __init__(self, packages, callback):
@@ -174,12 +184,17 @@ def opkgPackages(result):  # package names from the output of "opkg list" or "op
 
 
 def pluginsToRestore(available, installed):
-	# returns the plugins listed in the extracted backup that are not installed: (packages from the feeds, ipk files from the extra plugins folder)
+	# returns the plugins listed in the extracted backup that are not installed:
+	# (packages from the feeds, ipk files from the extra plugins folder, plugins found in neither so they can't be restored)
 	pluginslist = []
 	pluginslist2 = []
+	notAvailable = []
+	found = []  # plugins with an ipk file in the extra plugins folder
 	if path.exists("/tmp/ExtraInstalledPlugins"):
 		with open("/tmp/ExtraInstalledPlugins", "r") as fd:
-			pluginslist = [p for line in fd.readlines() if (p := line.strip()) and p in available and p not in installed]
+			for line in fd.readlines():
+				if (p := line.strip()) and p not in installed:
+					(pluginslist if p in available else notAvailable).append(p)
 
 	if path.exists("/tmp/3rdPartyPlugins"):
 		thirdpartyPluginsLocation = ""
@@ -213,9 +228,15 @@ def pluginsToRestore(available, installed):
 							continue
 				if available_ipks:
 					pluginslist2.append(path.join(thirdpartyPluginsLocation, available_ipks[0]))
+					found.append(ipk)
 					if ipk in pluginslist:
 						pluginslist.remove(ipk)  # local version takes priority
-	return pluginslist, pluginslist2
+				elif ipk not in pluginslist:  # no ipk file and not on the feeds
+					notAvailable.append(ipk)
+	notAvailable = [p for p in dict.fromkeys(notAvailable) if p not in found]  # a plugin not on the feeds may have an ipk file in the extra plugins folder
+	if notAvailable:
+		print("[BackupManager] plugins not found on the feeds or in the extra plugins folder:", notAvailable)
+	return pluginslist, pluginslist2, notAvailable
 
 
 class DownloadScreen(Screen):
@@ -563,16 +584,7 @@ class VIXBackupManager(Screen):
 		self.Console.ePopen("opkg list-installed", self.feedsCheckComplete2)
 
 	def feedsCheckComplete2(self, result, retval, extra_args):
-		installed = opkgPackages(result)
-		self.pluginslist, self.pluginslist2 = pluginsToRestore(self.opkg_available_packages, installed)
-		missing = []
-		if path.exists("/tmp/3rdPartyPlugins"):  # user plugins whose ipk was not found in the extra plugins folder
-			found = [path.basename(ipk) for ipk in self.pluginslist2]
-			with open("/tmp/3rdPartyPlugins", "r") as fd:
-				missing = [ipk for line in fd.readlines() if (ipk := line.strip().split("_")[0]) and ipk not in installed and ipk not in self.pluginslist and not any(name.startswith(ipk) for name in found)]
-		if missing:  # only report: finaliseRestore here would reboot in the middle of the installs below
-			print("[BackupManager][feedsCheckComplete2] user plugins not found:", missing)
-			self.session.open(MessageBox, _("These user plugins were not found and will not be restored:\n%s") % "\n".join(missing), MessageBox.TYPE_INFO, timeout=10)
+		self.pluginslist, self.pluginslist2, self.notAvailable = pluginsToRestore(self.opkg_available_packages, opkgPackages(result))
 		self.plugin_count = len(self.pluginslist) + len(self.pluginslist2)
 		if self.plugin_count:
 			self.pluginDownloadTimer.start(1, 1)  # open "fake" plugin download screen to give the user something to look at
@@ -583,8 +595,8 @@ class VIXBackupManager(Screen):
 			self.IPKRestore()
 		else:
 			print("[BackupManager][feedsCheckComplete] No Plugins to restore")
-			message = _("No plugins to restore")
-			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, message, MessageBox.TYPE_INFO, timeout=2)
+			message = notRestoredMessage(self.notAvailable, []) or _("No plugins to restore")
+			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, message, MessageBox.TYPE_INFO, timeout=30 if self.notAvailable else 2)
 			ybox.setTitle(_("Restore Plugins result"))
 
 	def IPKRestore(self):
@@ -593,10 +605,10 @@ class VIXBackupManager(Screen):
 
 	def pluginsRestored(self, notRestored):
 		self.didPluginsRestore = True
-		if notRestored:
+		if self.notAvailable or notRestored:
 			self.downloadScreen and self.downloadScreen.close()
 			self.downloadScreen = None  # de-reference screen
-			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, _("These plugins could not be restored:\n%s") % "\n".join(notRestored), MessageBox.TYPE_INFO, timeout=30)
+			ybox = self.session.openWithCallback(self.finaliseRestore, MessageBox, notRestoredMessage(self.notAvailable, notRestored), MessageBox.TYPE_INFO, timeout=30)
 			ybox.setTitle(_("Restore Plugins result"))
 		else:
 			self.finaliseRestore()
