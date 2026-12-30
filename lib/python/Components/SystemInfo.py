@@ -3,10 +3,10 @@ from hashlib import md5
 from os import listdir, access, R_OK
 from os.path import exists, isfile, join as pathjoin
 from re import split
-from enigma import Misc_Options, eDVBCIInterfaces, eDVBResourceManager, getEnigmaLastCommitHash, getOARev, eglOsdRectSupported, ext3ServiceAvailable, ext3TakeOverServiceMP3
+from enigma import Misc_Options, eDVBCIInterfaces, eDVBResourceManager, getEnigmaLastCommitHash, getOARev, eglOsdRectSupported, ext3ServiceAvailable
 
 from Components.RcModel import rc_model
-from Tools.Directories import fileCheck, fileExists, fileHas, isPluginInstalled, pathExists, resolveFilename, SCOPE_LIBDIR, SCOPE_SKIN, fileReadLine, fileReadLines
+from Tools.Directories import fileCheck, fileExists, fileHas, pathExists, resolveFilename, SCOPE_LIBDIR, SCOPE_SKIN, fileReadLine, fileReadLines
 
 
 class BoxInformation:
@@ -186,11 +186,12 @@ def hasInitCam():
 	return bool([f for f in listdir("/etc/init.d") if f.startswith("softcam.") and f != "softcam.None"])
 
 
-SystemInfo["Ext3Service"] = bool(ext3ServiceAvailable())  # the built in 5002 (ffmpeg) service: the player process and its module are installed
-# HiSilicon: 4097 is played and recorded by the built in 5002 player (servicehisilicon is being removed)
-SystemInfo["FFPlayerFor4097"] = SOC_BRAND == "hisi" and SystemInfo["Ext3Service"]
-if SystemInfo["FFPlayerFor4097"]:
-	ext3TakeOverServiceMP3()
+# the built in 5002 (ffmpeg) service: the player process and its module are installed
+SystemInfo["Ext3Service"] = bool(ext3ServiceAvailable())
+# 4097 is played and recorded by the built in 5002 player, set from config.misc.ext3_4097 (RecordingConfig)
+SystemInfo["FFPlayerFor4097"] = False
+# default of that setting: 4K ARM receivers, and HiSilicon (servicehisilicon is being removed)
+SystemInfo["FFPlayerFor4097Default"] = SOC_BRAND == "hisi" or (ARCHITECTURE.startswith(("arm", "cortex", "aarch64")) and fileHas("/proc/stb/video/videomode_choices", "2160p"))
 SystemInfo["HasSoftCSA"] = exists("/sys/module/dmxcsa")
 SystemInfo["ArchIsARM"] = ARCHITECTURE.startswith(("arm", "cortex"))
 SystemInfo["ArchIsARM64"] = "64" in ARCHITECTURE
@@ -224,7 +225,6 @@ SystemInfo["PIPAvailable"] = SystemInfo["NumVideoDecoders"] > 1
 # PiP from servicemp3 needs the second video device to accept memory writes from dvbvideosink (decoder=1).
 # VU+ dvb-bcm7444 only feeds video1 from the demux (brcm_video2_write is a stub), so use the DVB path there.
 SystemInfo["PiPServiceMP3"] = SystemInfo["PIPAvailable"] and BRAND != "vuplus"
-SystemInfo["servicehisilicon"] = BoxInfo.getItem("mediaservice") == "servicehisilicon" and isPluginInstalled("ServiceHisilicon")
 # General Hardware
 SystemInfo["CanMeasureFrontendInputPower"] = eDVBResourceManager.getInstance().canMeasureFrontendInputPower()
 SystemInfo["12V_Output"] = Misc_Options.getInstance().detected_12V_output()
